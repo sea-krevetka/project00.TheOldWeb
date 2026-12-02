@@ -2,9 +2,7 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <title>Project The Old Web</title>
-    <script src="/cytoscape.min.js"></script>
-
+    <title>Граф ссылок — TheOldWeb</title>
     <style>
         body {
             margin: 0;
@@ -14,6 +12,7 @@
             display: flex;
             flex-direction: column;
             height: 100vh;
+            overflow: hidden;
         }
         #toolbar {
             padding: 12px 20px;
@@ -22,12 +21,17 @@
             display: flex;
             align-items: center;
             gap: 15px;
+            flex-shrink: 0;
             z-index: 10;
         }
-        #cy {
-            flex-grow: 1;
+        canvas {
+            flex: 1 1 auto;
+            min-height: 0;
             width: 100%;
+            display: block;
+            cursor: grab;
         }
+        canvas:active { cursor: grabbing; }
         #info-panel {
             position: absolute;
             bottom: 20px;
@@ -42,10 +46,7 @@
             z-index: 10;
             pointer-events: none;
         }
-        #info-url {
-            color: #64b5f6;
-            word-break: break-all;
-        }
+        #info-url { color: #64b5f6; word-break: break-all; }
         button {
             background: #2c2c2c;
             color: white;
@@ -54,18 +55,21 @@
             border-radius: 4px;
             cursor: pointer;
         }
-        button:hover { background: #3c3c3c; }
+        button:hover:not(:disabled) { background: #3c3c3c; }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
     </style>
 </head>
 <body>
 
 <div id="toolbar">
     <strong>TheOldWeb Graph</strong>
-    <button onclick="loadGraphInChunks()">Перезагрузить граф</button>
+    <button id="reloadBtn" onclick="loadGraphInChunks()">Перезагрузить граф</button>
+    <button id="fitBtn" onclick="fitToView(); draw();">Вписать в экран</button>
     <span id="stats" style="color: #aaa; font-size: 13px;">Инициализация...</span>
+    <span style="margin-left: auto; color: #777; font-size: 12px;">Колесико: зум | ЛКМ: двигать карту</span>
 </div>
 
-<div id="cy"></div>
+<canvas id="graphCanvas"></canvas>
 
 <div id="info-panel">
     <div><strong>Сайт:</strong> <span id="info-site"></span></div>
@@ -73,90 +77,335 @@
 </div>
 
 <script>
-    let cy = null;
+    const canvas = document.getElementById('graphCanvas');
+    const ctx = canvas.getContext('2d');
+    const infoPanel = document.getElementById('info-panel');
+    const reloadBtn = document.getElementById('reloadBtn');
+    const statsEl = document.getElementById('stats');
+
+    let dpr = window.devicePixelRatio || 1;
+
+    let nodes = new Map();
+    let edges = [];
+    let siteAnchors = new Map();
+    let transform = { x: 0, y: 0, scale: 1 };
+    let isDragging = false;
+    let dragStart = { x: 0, y: 0 };
+    let isLoading = false;
+    let physicsAnimId = null;
+    let cameraTouched = false;
+
+    function resize() {
+        dpr = window.devicePixelRatio || 1;
+        const rect = canvas.getBoundingClientRect();
+        canvas.width = Math.max(1, Math.round(rect.width * dpr));
+        canvas.height = Math.max(1, Math.round(rect.height * dpr));
+        draw();
+    }
+    window.addEventListener('resize', resize);
+
+    function fitToView() {
+        if (nodes.size === 0) return;
+        const cw = canvas.clientWidth, ch = canvas.clientHeight;
+        if (cw <= 0 || ch <= 0) return;
+
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const n of nodes.values()) {
+            if (n.x < minX) minX = n.x;
+            if (n.x > maxX) maxX = n.x;
+            if (n.y < minY) minY = n.y;
+            if (n.y > maxY) maxY = n.y;
+        }
+        const pad = 60;
+        const w = Math.max(maxX - minX, 1) + pad * 2;
+        const h = Math.max(maxY - minY, 1) + pad * 2;
+        // scale ограничен снизу: даже огромный граф останется видимым
+        transform.scale = Math.max(0.05, Math.min(cw / w, ch / h, 1.5));
+        transform.x = cw / 2 - ((minX + maxX) / 2) * transform.scale;
+        transform.y = ch / 2 - ((minY + maxY) / 2) * transform.scale;
+    }
+
+    function getSiteAnchor(site) {
+        if (!siteAnchors.has(site)) {
+            const idx = siteAnchors.size;
+            const angle = idx * 2.39996;
+            const dist = 120 + Math.sqrt(idx) * 140;
+            siteAnchors.set(site, {
+                x: Math.cos(angle) * dist,
+                y: Math.sin(angle) * dist
+            });
+        }
+        return siteAnchors.get(site);
+    }
 
     async function loadGraphInChunks() {
-        const statsEl = document.getElementById('stats');
+        if (isLoading) return;
+        isLoading = true;
+        cameraTouched = false;
+        reloadBtn.disabled = true;
+
+        if (physicsAnimId) {
+            cancelAnimationFrame(physicsAnimId);
+            physicsAnimId = null;
+        }
+
         const chunkSize = 1000;
         let offset = 0;
         let hasMore = true;
 
-        if (cy) {
-            cy.destroy();
-        }
+        nodes.clear();
+        edges = [];
+        siteAnchors.clear();
 
-        cy = cytoscape({
-            container: document.getElementById('cy'),
-            elements: [],
-            style: [
-                {
-                    selector: 'node',
-                    style: {
-                        'background-color': 'data(color)',
-                        'label': 'data(label)',
-                        'color': '#e0e0e0',
-                        'font-size': '10px',
-                        'text-valign': 'bottom',
-                        'text-margin-y': '4px',
-                        'width': 16,
-                        'height': 16
-                    }
-                },
-                {
-                    selector: 'edge',
-                    style: {
-                        'width': 1.5,
-                        'line-color': 'data(color)',
-                        'target-arrow-color': 'data(color)',
-                        'target-arrow-shape': 'triangle',
-                        'arrow-scale': 0.8,
-                        'curve-style': 'haystack',
-                        'haystack-radius': 0,
-                        'opacity': 0.75
+        try {
+            while (hasMore) {
+                statsEl.innerText = `Загрузка связей (обработано ${offset})...`;
+                const response = await fetch(`/api/graph?offset=${offset}&limit=${chunkSize}`);
+                if (!response.ok) throw new Error(`Ошибка сервера: ${response.status}`);
+                const data = await response.json();
+
+                for (const el of data.elements) {
+                    if (el.data.source) {
+                        edges.push(el.data);
+                    } else if (!nodes.has(el.data.id)) {
+                        const site = el.data.site || 'unknown';
+                        const anchor = getSiteAnchor(site);
+                        const jitterAngle = Math.random() * Math.PI * 2;
+                        const jitterDist = 15 + Math.random() * 80;
+                        nodes.set(el.data.id, {
+                            ...el.data,
+                            x: anchor.x + Math.cos(jitterAngle) * jitterDist,
+                            y: anchor.y + Math.sin(jitterAngle) * jitterDist,
+                            vx: 0, vy: 0
+                        });
                     }
                 }
-            ]
-        });
 
-        cy.on('mouseover', 'node', function(evt) {
-            const nodeData = evt.target.data();
-            document.getElementById('info-site').innerText = nodeData.site;
-            document.getElementById('info-url').innerText = nodeData.full_url;
-            document.getElementById('info-panel').style.display = 'block';
-        });
-
-        cy.on('mouseout', 'node', function() {
-            document.getElementById('info-panel').style.display = 'none';
-        });
-
-        while (hasMore) {
-            statsEl.innerText = `Загрузка связей (обработано ${offset})...`;
-            const response = await fetch(`/api/graph?offset=${offset}&limit=${chunkSize}`);
-            const data = await response.json();
-
-            if (data.elements.length > 0) {
-                const newElements = data.elements.filter(el => cy.getElementById(el.data.id).length === 0);
-                cy.add(newElements);
+                hasMore = data.has_more;
+                offset += chunkSize;
             }
 
-            hasMore = data.has_more;
-            offset += chunkSize;
+            statsEl.innerText = `Загружено: ${nodes.size} узлов, ${edges.length} связей, сайтов: ${siteAnchors.size}`;
+            console.log('[graph] unique sites =', siteAnchors.size);
+
+            fitToView();
+            draw();
+
+            startAsyncPhysics(200);
+        } catch (err) {
+            console.error(err);
+            statsEl.innerText = `Сбой загрузки: ${err.message}`;
+        } finally {
+            isLoading = false;
+            reloadBtn.disabled = false;
         }
-
-        statsEl.innerText = 'Расчет расположения узлов...';
-
-        cy.layout({
-            name: 'cose',
-            animate: false,
-            nodeRepulsion: 8000,
-            idealEdgeLength: 70
-        }).run();
-
-        statsEl.innerText = `Готово: ${cy.nodes().length} узлов, ${cy.edges().length} связей`;
     }
 
+    function startAsyncPhysics(totalSteps) {
+        const nodeList = Array.from(nodes.values());
+        const count = nodeList.length;
+        if (count === 0) { statsEl.innerText = 'База данных пуста'; return; }
+
+        let currentStep = 0;
+
+        const k = 45;
+        const cutoff = 150;
+        const cutoffSq = cutoff * cutoff;
+        const repelCoef = 0.1;
+        const maxRepelForce = 4;
+        const anchorK = 0.12;
+        const worldGravity = 0.003;
+        const damping = 0.6;
+        const maxDispPerStep = 6;
+
+        function stepFrame() {
+            const stepsPerFrame = count > 1500 ? 1 : 2;
+
+            for (let s = 0; s < stepsPerFrame && currentStep < totalSteps; s++, currentStep++) {
+                const temp = Math.max(0.05, 1 - currentStep / totalSteps);
+
+                for (let i = 0; i < count; i++) {
+                    const a = nodeList[i];
+                    for (let j = i + 1; j < count; j++) {
+                        const b = nodeList[j];
+                        const dx = a.x - b.x;
+                        if (dx > cutoff || dx < -cutoff) continue;
+                        const dy = a.y - b.y;
+                        if (dy > cutoff || dy < -cutoff) continue;
+                        const distSq = dx * dx + dy * dy;
+                        if (distSq > 0 && distSq < cutoffSq) {
+                            const dist = Math.sqrt(distSq);
+                            const force = Math.min((k * k / dist) * repelCoef, maxRepelForce);
+                            const fx = (dx / dist) * force;
+                            const fy = (dy / dist) * force;
+                            a.vx += fx; a.vy += fy;
+                            b.vx -= fx; b.vy -= fy;
+                        }
+                    }
+                }
+
+                for (let i = 0; i < edges.length; i++) {
+                    const edge = edges[i];
+                    const src = nodes.get(edge.source);
+                    const tgt = nodes.get(edge.target);
+                    if (!src || !tgt) continue;
+                    const dx = tgt.x - src.x;
+                    const dy = tgt.y - src.y;
+                    const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+                    const stiffness = src.site === tgt.site ? 0.05 : 0.015;
+                    const force = (dist - k) * stiffness;
+                    const fx = (dx / dist) * force;
+                    const fy = (dy / dist) * force;
+                    src.vx += fx; src.vy += fy;
+                    tgt.vx -= fx; tgt.vy -= fy;
+                }
+
+                for (let i = 0; i < count; i++) {
+                    const n = nodeList[i];
+                    const anchor = getSiteAnchor(n.site || 'unknown');
+                    n.vx += (anchor.x - n.x) * anchorK;
+                    n.vy += (anchor.y - n.y) * anchorK;
+                    n.vx -= n.x * worldGravity;
+                    n.vy -= n.y * worldGravity;
+
+                    const disp = Math.hypot(n.vx, n.vy);
+                    const cap = temp * maxDispPerStep;
+                    if (disp > cap) {
+                        n.x += (n.vx / disp) * cap;
+                        n.y += (n.vy / disp) * cap;
+                    } else {
+                        n.x += n.vx;
+                        n.y += n.vy;
+                    }
+                    n.vx *= damping;
+                    n.vy *= damping;
+                }
+            }
+
+            draw();
+
+            if (currentStep < totalSteps) {
+                statsEl.innerText = `Выравнивание графа: ${Math.round((currentStep / totalSteps) * 100)}% | сайтов: ${siteAnchors.size}`;
+                physicsAnimId = requestAnimationFrame(stepFrame);
+            } else {
+                if (!cameraTouched) fitToView();
+                draw();
+                statsEl.innerText = `Готово: ${nodes.size} узлов, ${edges.length} связей, сайтов: ${siteAnchors.size}`;
+                physicsAnimId = null;
+            }
+        }
+
+        physicsAnimId = requestAnimationFrame(stepFrame);
+    }
+
+    function draw() {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.save();
+        ctx.translate(transform.x, transform.y);
+        ctx.scale(transform.scale, transform.scale);
+
+        ctx.lineWidth = 1.2 / transform.scale;
+        ctx.globalAlpha = 0.7;
+        for (let i = 0; i < edges.length; i++) {
+            const edge = edges[i];
+            const src = nodes.get(edge.source);
+            const tgt = nodes.get(edge.target);
+            if (!src || !tgt) continue;
+            const edgeColor = edge.color || '#888888';
+            ctx.strokeStyle = edgeColor;
+            ctx.beginPath();
+            ctx.moveTo(src.x, src.y);
+            ctx.lineTo(tgt.x, tgt.y);
+            ctx.stroke();
+
+            const angle = Math.atan2(tgt.y - src.y, tgt.x - src.x);
+            const r = 6;
+            const arrowX = tgt.x - Math.cos(angle) * r;
+            const arrowY = tgt.y - Math.sin(angle) * r;
+            ctx.fillStyle = edgeColor;
+            ctx.beginPath();
+            ctx.moveTo(arrowX, arrowY);
+            ctx.lineTo(arrowX - 6 * Math.cos(angle - 0.4), arrowY - 6 * Math.sin(angle - 0.4));
+            ctx.lineTo(arrowX - 6 * Math.cos(angle + 0.4), arrowY - 6 * Math.sin(angle + 0.4));
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        ctx.globalAlpha = 1.0;
+        const radius = 5;
+        for (const node of nodes.values()) {
+            ctx.fillStyle = node.color || '#888888';
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, radius, 0, Math.PI * 2);
+            ctx.fill();
+            if (transform.scale > 1.2) {
+                ctx.fillStyle = '#e0e0e0';
+                ctx.font = `${11 / transform.scale}px sans-serif`;
+                ctx.fillText(node.label || '', node.x + radius + (3 / transform.scale), node.y + (3 / transform.scale));
+            }
+        }
+        ctx.restore();
+    }
+
+    canvas.addEventListener('mousedown', (e) => {
+        isDragging = true;
+        cameraTouched = true;
+        dragStart = { x: e.clientX - transform.x, y: e.clientY - transform.y };
+        canvas.style.cursor = 'grabbing';
+    });
+    window.addEventListener('mouseup', () => {
+        isDragging = false;
+        canvas.style.cursor = 'grab';
+    });
+
+    canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        cameraTouched = true;
+        const zoomFactor = e.deltaY < 0 ? 1.15 : 0.85;
+        const rect = canvas.getBoundingClientRect();
+        const mouseX = e.clientX - rect.left;
+        const mouseY = e.clientY - rect.top;
+        transform.x = mouseX - (mouseX - transform.x) * zoomFactor;
+        transform.y = mouseY - (mouseY - transform.y) * zoomFactor;
+        transform.scale *= zoomFactor;
+        draw();
+    }, { passive: false });
+
+    canvas.addEventListener('mousemove', (e) => {
+        if (isDragging) {
+            transform.x = e.clientX - dragStart.x;
+            transform.y = e.clientY - dragStart.y;
+            draw();
+            return;
+        }
+        const rect = canvas.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+        const hit = 8;
+        let hoveredNode = null;
+        for (const node of nodes.values()) {
+            const sx = node.x * transform.scale + transform.x;
+            const sy = node.y * transform.scale + transform.y;
+            if (Math.hypot(sx - mx, sy - my) <= hit) {
+                hoveredNode = node;
+                break;
+            }
+        }
+        if (hoveredNode) {
+            infoPanel.style.display = 'block';
+            document.getElementById('info-site').innerText = hoveredNode.site || 'Неизвестно';
+            document.getElementById('info-url').innerText = hoveredNode.full_url || hoveredNode.id;
+            canvas.style.cursor = 'pointer';
+        } else {
+            infoPanel.style.display = 'none';
+            canvas.style.cursor = 'grab';
+        }
+    });
+
+    resize();
     loadGraphInChunks();
 </script>
-
 </body>
 </html>
