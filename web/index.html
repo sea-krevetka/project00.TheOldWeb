@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <title>Граф ссылок — TheOldWeb</title>
+    <title>Project: The Old Web</title>
     <style>
         body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
                background-color: #121212; color: #ffffff; display: flex; flex-direction: column;
@@ -11,15 +11,23 @@
                    display: flex; align-items: center; gap: 12px; flex-shrink: 0; z-index: 10; flex-wrap: wrap; }
         canvas { flex: 1 1 auto; min-height: 0; width: 100%; display: block; cursor: grab; }
         canvas:active { cursor: grabbing; }
-        #info-panel { position: absolute; bottom: 20px; left: 20px; background: rgba(30,30,30,0.95);
-                      border: 1px solid #444; padding: 12px 16px; border-radius: 8px; max-width: 550px;
-                      font-size: 14px; display: none; z-index: 10; pointer-events: none; }
-        #info-url { color: #64b5f6; word-break: break-all; }
+        #info-panel { position: absolute; bottom: 20px; left: 20px; background: rgba(30,30,30,0.98);
+                      border: 1px solid #444; padding: 14px 18px; border-radius: 10px; max-width: 520px;
+                      font-size: 14px; display: none; z-index: 20; pointer-events: auto;
+                      box-shadow: 0 4px 20px rgba(0,0,0,0.5); }
+        #info-panel.visible { display: block; }
+        #info-panel .row { margin-bottom: 6px; }
+        #info-panel .row:last-child { margin-bottom: 0; }
+        #info-panel .label { color: #888; font-size: 12px; margin-right: 6px; }
+        #info-url { color: #64b5f6; word-break: break-all; cursor: pointer; text-decoration: none; }
+        #info-url:hover { text-decoration: underline; color: #90caf9; }
+        #info-site, #info-comm { color: #e0e0e0; }
+        #info-panel .copy-hint { color: #666; font-size: 11px; margin-left: 8px; }
         button, select { background: #2c2c2c; color: white; border: 1px solid #555; padding: 6px 12px;
-                         border-radius: 4px; cursor: pointer; }
+                         border-radius: 4px; cursor: pointer; font-size: 13px; }
         button:hover:not(:disabled) { background: #3c3c3c; }
         button:disabled { opacity: 0.5; cursor: not-allowed; }
-        select:focus { outline: none; border-color: #64b5f6; }
+        select:focus { outline: none; border-color: #64b5f6; } 
         #searchInput { background: #2c2c2c; color: white; border: 1px solid #555; padding: 6px 10px;
                        border-radius: 4px; width: 200px; font-size: 13px; }
         #searchInput:focus { outline: none; border-color: #64b5f6; }
@@ -41,19 +49,19 @@
     </select>
     <button id="reloadBtn" onclick="loadGraphInChunks()">Перезагрузить граф</button>
     <button id="fitBtn" onclick="fitToView(); draw();">Вписать в экран</button>
-    <input type="text" id="searchInput" placeholder="🔍 Поиск (Enter / Esc)" autocomplete="off">
+    <input type="text" id="searchInput" placeholder="Поиск (Enter / Esc)" autocomplete="off">
     <span id="searchCount"></span>
     <button id="clearSearchBtn" onclick="clearSearch()" style="display:none;">✕</button>
     <span id="stats" style="color: #aaa; font-size: 13px;">Инициализация...</span>
-    <span style="margin-left: auto; color: #777; font-size: 12px;">Колесико: зум | ЛКМ: двигать карту</span>
+    <span style="margin-left: auto; color: #777; font-size: 12px;">Нажатие: закрепить | ЛКМ+тащить: карта | Колесо: зум</span>
 </div>
 
 <canvas id="graphCanvas"></canvas>
 
 <div id="info-panel">
-    <div><strong>Сайт:</strong> <span id="info-site"></span></div>
-    <div style="margin-top: 5px;"><strong>Кластер:</strong> <span id="info-comm"></span></div>
-    <div style="margin-top: 5px;"><strong>URL:</strong> <span id="info-url"></span></div>
+    <div class="row"><span class="label" id="info-type-label">Сайт:</span><span id="info-site"></span></div>
+    <div class="row"><span class="label">Кластер:</span><span id="info-comm"></span></div>
+    <div class="row"><span class="label">URL:</span><a id="info-url" href="#" target="_blank" rel="noopener"></a><span class="copy-hint"></span></div>
 </div>
 
 <script>
@@ -81,6 +89,24 @@ let nodeList = [];
 
 let searchResults = [];
 let searchIndex = -1;
+
+let selectedNode = null;
+let selectedEdge = null;
+let hoveredNode = null;
+let hoveredEdge = null;
+
+let edgesByNode = new Map();
+
+function buildEdgeIndex() {
+    edgesByNode.clear();
+    for (let i = 0; i < edges.length; i++) {
+        const e = edges[i];
+        if (!edgesByNode.has(e.source)) edgesByNode.set(e.source, []);
+        if (!edgesByNode.has(e.target)) edgesByNode.set(e.target, []);
+        edgesByNode.get(e.source).push(i);
+        edgesByNode.get(e.target).push(i);
+    }
+}
 
 function resize() {
     dpr = window.devicePixelRatio || 1;
@@ -116,29 +142,28 @@ function centerOn(wx, wy, scaleOverride) {
     transform.y = ch / 2 - wy * scale;
 }
 
-// Якорь кластера по ID сообщества
 function getClusterAnchor(comm) {
     const key = comm < 0 ? 'misc' : comm;
     if (!clusterAnchors.has(key)) {
         const idx = clusterAnchors.size;
         const angle = idx * 2.39996;
-        const dist = 200 + Math.sqrt(idx) * 220;   // шире, чем было для доменов
+        const dist = 200 + Math.sqrt(idx) * 220;
         clusterAnchors.set(key, { x: Math.cos(angle) * dist, y: Math.sin(angle) * dist });
     }
     return clusterAnchors.get(key);
 }
 
 function limitEdgesPerNode(rawEdges, maxEdgesPerNode) {
-    const edgesByNode = new Map();
+    const edgesByNodeLocal = new Map();
     for (const edge of rawEdges) {
-        if (!edgesByNode.has(edge.source)) edgesByNode.set(edge.source, []);
-        if (!edgesByNode.has(edge.target)) edgesByNode.set(edge.target, []);
-        edgesByNode.get(edge.source).push(edge);
-        edgesByNode.get(edge.target).push(edge);
+        if (!edgesByNodeLocal.has(edge.source)) edgesByNodeLocal.set(edge.source, []);
+        if (!edgesByNodeLocal.has(edge.target)) edgesByNodeLocal.set(edge.target, []);
+        edgesByNodeLocal.get(edge.source).push(edge);
+        edgesByNodeLocal.get(edge.target).push(edge);
     }
     const added = new Set();
     const out = [];
-    for (const [, nodeEdges] of edgesByNode) {
+    for (const [, nodeEdges] of edgesByNodeLocal) {
         const shuffled = nodeEdges.sort(() => Math.random() - 0.5);
         let count = 0;
         for (const edge of shuffled) {
@@ -186,6 +211,42 @@ searchInput.addEventListener('keydown', (e) => {
     else if (e.key === 'Escape') { clearSearch(); searchInput.blur(); }
 });
 
+function distToSegment(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1, dy = y2 - y1;
+    const lenSq = dx*dx + dy*dy;
+    if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+    let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+    t = Math.max(0, Math.min(1, t));
+    const projX = x1 + t * dx, projY = y1 + t * dy;
+    return Math.hypot(px - projX, py - projY);
+}
+
+function showInfoPanel(node, edge) {
+    if (!node && !edge) {
+        infoPanel.classList.remove('visible');
+        return;
+    }
+    infoPanel.classList.add('visible');
+    
+    if (node) {
+        document.getElementById('info-type-label').innerText = 'Сайт:';
+        document.getElementById('info-site').innerText = node.site || 'Неизвестно';
+        document.getElementById('info-comm').innerText = node.community < 0 ? 'вне кластера' : `#${node.community}`;
+        const urlEl = document.getElementById('info-url');
+        urlEl.innerText = node.full_url || node.id;
+        urlEl.href = node.full_url || '#';
+    } else if (edge) {
+        const src = nodes.get(edge.source);
+        const tgt = nodes.get(edge.target);
+        document.getElementById('info-type-label').innerText = 'Связь:';
+        document.getElementById('info-site').innerText = `${src?.label || edge.source} → ${tgt?.label || edge.target}`;
+        document.getElementById('info-comm').innerText = `Кластер ${src?.community ?? '?'} → ${tgt?.community ?? '?'}`;
+        const urlEl = document.getElementById('info-url');
+        urlEl.innerText = src?.full_url || edge.source;
+        urlEl.href = src?.full_url || '#';
+    }
+}
+
 const workerCode = `
 class QuadNode {
     constructor(x, y, size) { this.x=x; this.y=y; this.size=size; this.mass=0; this.comX=0; this.comY=0; this.body=null; this.children=null; }
@@ -217,7 +278,7 @@ function run() {
         for (let i=0;i<n;i++){ const f=root.computeForce(nodes[i],theta,k,repelCoef,maxRepelForce); nodes[i].vx+=f[0]; nodes[i].vy+=f[1]; }
         for (let i=0;i<edges.length;i++){ const e=edges[i], s=nodes[e.source], t=nodes[e.target]; if(!s||!t)continue;
             const dx=t.x-s.x, dy=t.y-s.y, dist=Math.sqrt(dx*dx+dy*dy)||1;
-            const stiff = s.group===t.group ? 0.06 : 0.012;   // жёсткость по СООБЩЕСТВУ, не по домену
+            const stiff = s.group===t.group ? 0.06 : 0.012;
             const force=(dist-k)*stiff, fx=(dx/dist)*force, fy=(dy/dist)*force;
             s.vx+=fx; s.vy+=fy; t.vx-=fx; t.vy-=fy; }
         for (let i=0;i<n;i++){ const node=nodes[i], a=anchors[node.groupIdx];
@@ -237,6 +298,7 @@ function run() {
 async function loadGraphInChunks() {
     if (isLoading) return;
     isLoading = true; cameraTouched = false; reloadBtn.disabled = true;
+    selectedNode = null; selectedEdge = null; hoveredNode = null; hoveredEdge = null;
     if (physicsWorker) { physicsWorker.terminate(); physicsWorker = null; }
 
     const method = methodSelect.value;
@@ -246,7 +308,7 @@ async function loadGraphInChunks() {
 
     try {
         statsEl.innerText = `Расчёт сообществ (${method})...`;
-        await fetch(`/api/clusters?method=${method}`);   // прогрев кэша на бэкенде
+        await fetch(`/api/clusters?method=${method}`);
 
         while (hasMore) {
             statsEl.innerText = `Загрузка связей (обработано ${offset})...`;
@@ -287,6 +349,8 @@ async function loadGraphInChunks() {
             const s = nodeIndexMap.get(edge.source), t = nodeIndexMap.get(edge.target);
             if (s !== undefined && t !== undefined) edgeIndices.push({ source: s, target: t, color: edge.color });
         }
+
+        buildEdgeIndex();
 
         statsEl.innerText = `Физика: ${nodeList.length} узлов, ${edgeIndices.length} связей, кластеров: ${groupIdxMap.size}`;
         fitToView(); draw();
@@ -329,72 +393,212 @@ function draw() {
     const hasSearch = searchResults.length > 0;
     const searchSet = new Set(searchResults);
 
-    ctx.lineWidth = 0.8 / transform.scale;
-    ctx.globalAlpha = hasSearch ? 0.15 : 0.5;
-    for (const edge of edges) {
+    const highlightedNodes = new Set();
+    if (selectedNode) highlightedNodes.add(selectedNode.id);
+    if (selectedEdge !== null) {
+        highlightedNodes.add(edges[selectedEdge].source);
+        highlightedNodes.add(edges[selectedEdge].target);
+    }
+    if (hoveredNode) highlightedNodes.add(hoveredNode.id);
+    if (hoveredEdge !== null) {
+        highlightedNodes.add(edges[hoveredEdge].source);
+        highlightedNodes.add(edges[hoveredEdge].target);
+    }
+    
+    const highlightedEdges = new Set();
+    if (selectedNode) {
+        for (const idx of (edgesByNode.get(selectedNode.id) || [])) highlightedEdges.add(idx);
+    }
+    if (selectedEdge !== null) highlightedEdges.add(selectedEdge);
+    if (hoveredNode) {
+        for (const idx of (edgesByNode.get(hoveredNode.id) || [])) highlightedEdges.add(idx);
+    }
+    if (hoveredEdge !== null) highlightedEdges.add(hoveredEdge);
+
+    const nodeRadius = 1.5;
+
+    for (let i = 0; i < edges.length; i++) {
+        const edge = edges[i];
         const src = nodes.get(edge.source), tgt = nodes.get(edge.target);
         if (!src || !tgt) continue;
+
         if (hasSearch) {
             const si = nodeList.indexOf(src), ti = nodeList.indexOf(tgt);
             if (!searchSet.has(si) && !searchSet.has(ti)) continue;
         }
+
+        const isHL = highlightedEdges.has(i);
+        const isSelected = i === selectedEdge;
         ctx.strokeStyle = edge.color || '#888888';
-        ctx.beginPath(); ctx.moveTo(src.x, src.y); ctx.lineTo(tgt.x, tgt.y); ctx.stroke();
+        ctx.lineWidth = (isSelected ? 2.5 : isHL ? 2.0 : 0.8) / transform.scale;
+        ctx.globalAlpha = isSelected || isHL ? 1.0 : (hasSearch ? 0.15 : 0.5);
+        ctx.beginPath();
+        ctx.moveTo(src.x, src.y);
+        ctx.lineTo(tgt.x, tgt.y);
+        ctx.stroke();
     }
 
-    const radius = 1.5;
     for (let i = 0; i < nodeList.length; i++) {
         const node = nodeList[i];
         const isMatch = searchSet.has(i);
-        const isCurrent = i === searchResults[searchIndex];
-        if (hasSearch && !isMatch) {
-            ctx.globalAlpha = 0.1; ctx.fillStyle = node.color || '#888888';
-            ctx.beginPath(); ctx.arc(node.x, node.y, radius, 0, Math.PI*2); ctx.fill(); continue;
+        const isCurrentSearch = i === searchResults[searchIndex];
+        const isHL = highlightedNodes.has(node.id);
+        const isSelected = selectedNode && selectedNode.id === node.id;
+        const isEdgeEndpoint = selectedEdge !== null && (edges[selectedEdge].source === node.id || edges[selectedEdge].target === node.id);
+
+        if (hasSearch && !isMatch && !isHL) {
+            ctx.globalAlpha = 0.1;
+            ctx.fillStyle = node.color || '#888888';
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, nodeRadius, 0, Math.PI*2);
+            ctx.fill();
+            continue;
         }
-        ctx.globalAlpha = 1.0; ctx.fillStyle = node.color || '#888888';
-        ctx.beginPath(); ctx.arc(node.x, node.y, radius, 0, Math.PI*2); ctx.fill();
-        if (isMatch) {
-            ctx.strokeStyle = isCurrent ? '#ffd54f' : '#ff5252';
-            ctx.lineWidth = (isCurrent ? 2.5 : 1.5) / transform.scale;
-            ctx.beginPath(); ctx.arc(node.x, node.y, radius + 3/transform.scale, 0, Math.PI*2); ctx.stroke();
+
+        ctx.globalAlpha = 1.0;
+        ctx.fillStyle = node.color || '#888888';
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, nodeRadius, 0, Math.PI*2);
+        ctx.fill();
+
+        let ringColor = null, ringWidth = 0;
+        if (isSelected) { ringColor = '#ffd54f'; ringWidth = 2.5; }
+        else if (isEdgeEndpoint) { ringColor = '#00e5ff'; ringWidth = 2.0; }
+        else if (isCurrentSearch) { ringColor = '#ff5252'; ringWidth = 2.0; }
+        else if (isHL && !isMatch) { ringColor = '#ffffff'; ringWidth = 1.5; }
+        else if (isMatch) { ringColor = '#ff5252'; ringWidth = 1.5; }
+
+        if (ringColor) {
+            ctx.strokeStyle = ringColor;
+            ctx.lineWidth = ringWidth / transform.scale;
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, nodeRadius + 4/transform.scale, 0, Math.PI*2);
+            ctx.stroke();
         }
-        if (transform.scale > 1.5) {
-            ctx.fillStyle = '#e0e0e0'; ctx.globalAlpha = hasSearch && isMatch ? 1 : 0.85;
-            ctx.font = `${10 / transform.scale}px sans-serif`;
-            ctx.fillText(node.label || '', node.x + radius + 2/transform.scale, node.y + 2/transform.scale);
+
+        if (transform.scale > 1.5 || isHL || isSelected || isEdgeEndpoint) {
+            ctx.fillStyle = '#e0e0e0';
+            ctx.globalAlpha = (hasSearch && isMatch) ? 1 : 0.9;
+            ctx.font = `${Math.max(9, 11 / transform.scale)}px sans-serif`;
+            ctx.fillText(node.label || '', node.x + nodeRadius + 2/transform.scale, node.y + 2/transform.scale);
         }
     }
     ctx.restore();
 }
 
-canvas.addEventListener('mousedown', (e) => { isDragging = true; cameraTouched = true; dragStart = { x: e.clientX - transform.x, y: e.clientY - transform.y }; canvas.style.cursor = 'grabbing'; });
-window.addEventListener('mouseup', () => { isDragging = false; canvas.style.cursor = 'grab'; });
-canvas.addEventListener('wheel', (e) => {
-    e.preventDefault(); cameraTouched = true;
-    const zf = e.deltaY < 0 ? 1.15 : 0.85;
+function screenToWorld(sx, sy) {
     const rect = canvas.getBoundingClientRect();
-    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
-    transform.x = mx - (mx - transform.x) * zf;
-    transform.y = my - (my - transform.y) * zf;
-    transform.scale *= zf; draw();
-}, { passive: false });
-canvas.addEventListener('mousemove', (e) => {
-    if (isDragging) { transform.x = e.clientX - dragStart.x; transform.y = e.clientY - dragStart.y; draw(); return; }
-    const rect = canvas.getBoundingClientRect();
-    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
-    let hovered = null;
+    const cssX = sx - rect.left;
+    const cssY = sy - rect.top;
+    return {
+        x: (cssX - transform.x) / transform.scale,
+        y: (cssY - transform.y) / transform.scale
+    };
+}
+
+function findNodeAt(wx, wy) {
+    const hitRadius = Math.max(4, 8 / transform.scale);
     for (const node of nodes.values()) {
-        const sx = node.x * transform.scale + transform.x, sy = node.y * transform.scale + transform.y;
-        if (Math.hypot(sx - mx, sy - my) <= 8) { hovered = node; break; }
+        if (Math.hypot(node.x - wx, node.y - wy) <= hitRadius) return node;
     }
-    if (hovered) {
-        infoPanel.style.display = 'block';
-        document.getElementById('info-site').innerText = hovered.site || 'Неизвестно';
-        document.getElementById('info-comm').innerText = hovered.community < 0 ? 'вне кластера' : `#${hovered.community}`;
-        document.getElementById('info-url').innerText = hovered.full_url || hovered.id;
-        canvas.style.cursor = 'pointer';
-    } else { infoPanel.style.display = 'none'; canvas.style.cursor = 'grab'; }
+    return null;
+}
+
+function findEdgeAt(wx, wy) {
+    const hitRadius = Math.max(3, 6 / transform.scale);
+    for (let i = 0; i < edges.length; i++) {
+        const e = edges[i];
+        const src = nodes.get(e.source), tgt = nodes.get(e.target);
+        if (!src || !tgt) continue;
+        if (distToSegment(wx, wy, src.x, src.y, tgt.x, tgt.y) <= hitRadius) return i;
+    }
+    return null;
+}
+
+canvas.addEventListener('mousedown', (e) => {
+    isDragging = true;
+    dragStart = { x: e.clientX - transform.x, y: e.clientY - transform.y };
+    canvas.style.cursor = 'grabbing';
 });
+
+canvas.addEventListener('mousemove', (e) => {
+    if (isDragging) {
+        transform.x = e.clientX - dragStart.x;
+        transform.y = e.clientY - dragStart.y;
+        draw();
+        return;
+    }
+
+    const w = screenToWorld(e.clientX, e.clientY);
+    const prevHoveredNode = hoveredNode;
+    const prevHoveredEdge = hoveredEdge;
+
+    hoveredNode = findNodeAt(w.x, w.y);
+    hoveredEdge = hoveredNode ? null : findEdgeAt(w.x, w.y);
+
+    if (!selectedNode && selectedEdge === null) {
+        showInfoPanel(hoveredNode, hoveredEdge !== null ? edges[hoveredEdge] : null);
+    }
+
+    if (hoveredNode) canvas.style.cursor = 'pointer';
+    else if (hoveredEdge !== null) canvas.style.cursor = 'pointer';
+    else canvas.style.cursor = 'grab';
+
+    if (hoveredNode !== prevHoveredNode || hoveredEdge !== prevHoveredEdge) draw();
+});
+
+canvas.addEventListener('mouseup', (e) => {
+    isDragging = false;
+    canvas.style.cursor = 'grab';
+});
+
+canvas.addEventListener('click', (e) => {
+    const w = screenToWorld(e.clientX, e.clientY);
+    const node = findNodeAt(w.x, w.y);
+    const edgeIdx = node ? null : findEdgeAt(w.x, w.y);
+
+    if (node) {
+        selectedNode = node;
+        selectedEdge = null;
+        showInfoPanel(node, null);
+    } else if (edgeIdx !== null) {
+        selectedNode = null;
+        selectedEdge = edgeIdx;
+        showInfoPanel(null, edges[edgeIdx]);
+    } else {
+        selectedNode = null;
+        selectedEdge = null;
+        showInfoPanel(null, null);
+    }
+    draw();
+});
+
+canvas.addEventListener('mouseleave', () => {
+    if (!selectedNode && selectedEdge === null) {
+        hoveredNode = null;
+        hoveredEdge = null;
+        showInfoPanel(null, null);
+        draw();
+    }
+});
+
+canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    cameraTouched = true;
+    
+    const zoomFactor = e.deltaY < 0 ? 1.15 : 0.85;
+    const rect = canvas.getBoundingClientRect();
+    const mouseX = e.clientX - rect.left;
+    const mouseY = e.clientY - rect.top;
+    
+    transform.x = mouseX - (mouseX - transform.x) * zoomFactor;
+    transform.y = mouseY - (mouseY - transform.y) * zoomFactor;
+    transform.scale *= zoomFactor;
+    
+    draw();
+}, { passive: false });
+
+infoPanel.addEventListener('mousedown', (e) => e.stopPropagation());
 
 resize();
 loadGraphInChunks();
