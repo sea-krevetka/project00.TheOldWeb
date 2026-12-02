@@ -3,8 +3,21 @@ import re
 from urllib.parse import urlparse, unquote
 from src.items import NodeItem, EdgeItem
 
+
 class WikiLinkGraphSpider(scrapy.Spider):
     name = "wiki_link_graph"
+
+    MAX_TEXT_SNIPPET_LENGTH = 1000
+
+    CONTENT_SELECTORS = [
+        '#mw-content-text', '.mw-parser-output',
+        '#abs', '.abstract',
+        'article', 'main', '[role="main"]',
+        '.entry-content', '.post-content', '.article-body', '.post-body',
+        '#content .inner',
+        '.postbody', '.post_content', '.message-body', '.topic-body', '#posts .page',
+        '#content', '.content', '.main-content',
+    ]
 
     IGNORED_EXTENSIONS = (
         '.jpg', '.jpeg', '.png', '.gif', '.svg', '.webp', '.bmp', '.ico',
@@ -23,10 +36,18 @@ class WikiLinkGraphSpider(scrapy.Spider):
         '/print', '/printthread', '/pdf', '/track', '/analytics', '/pixel',
         '/special:', '/talk:', '/file:', '/template:', '/help:', '/wikipedia:',
         '/about', '/contact', '/privacy', '/terms', '/rules', '/faq',
-        '/translate', '/lang/', '/i18n/' 
+        '/translate', '/lang/', '/i18n/'
     )
 
-    def __init__(self, start_url=None, max_pages=100, max_depth=5, *args, **kwargs):
+    def __init__(
+        self,
+        start_url=None,
+        max_pages=100,
+        max_depth=5,
+        limit_for_depth_extraction=5,
+        full_depth=False,
+        *args, **kwargs
+    ):
         super().__init__(*args, **kwargs)
         if not start_url:
             raise ValueError("start_url is required")
@@ -45,29 +66,73 @@ class WikiLinkGraphSpider(scrapy.Spider):
         self.pages_crawled = 0
         self.seen_urls = {clean_start_url}
 
+        self.limit_for_depth_extraction = int(limit_for_depth_extraction)
+        self.full_depth = self._parse_bool(full_depth, default=False)
+
+    @staticmethod
+    def _parse_bool(value, default=False):
+        if isinstance(value, bool):
+            return value
+        if value is None:
+            return default
+        return str(value).strip().lower() in ('true', '1', 'yes', 'y', 'on')
+
     def _normalize_url(self, url):
         if not url:
             return ""
         url = url.split('#')[0]
         url = unquote(url)
-        if url.endswith('/') and url.count('/') > 2: 
+        if url.endswith('/') and url.count('/') > 2:
             url = url.rstrip('/')
         return url
 
-    def _extract_text_snippet(self, response, max_length=100):
-        texts = response.xpath('//body//text()[not(ancestor::script) and not(ancestor::style)]').getall()
-        
+    def _extract_text_snippet(self, response):
+        container = None
+
+        for selector in self.CONTENT_SELECTORS:
+            nodes = response.css(selector)
+            if nodes:
+                best = max(nodes, key=lambda n: len("".join(n.xpath('.//text()').getall())))
+                if best:
+                    container = best
+                    break
+
+        if container is None:
+            texts = response.xpath(
+                '//body//*[not(self::header or self::nav or self::aside or self::footer '
+                'or self::script or self::style or self::noscript or self::iframe)]'
+                '//*[not(contains(@class, "mw-navigation") or contains(@class, "noprint") '
+                'or contains(@class, "interlanguage") or contains(@class, "mw-editsection") '
+                'or contains(@class, "skip-link") or contains(@class, "toc") or @id="toc" '
+                'or contains(@class, "table-of-contents") or @id="p-lang")]'
+                '//text()'
+            ).getall()
+        else:
+            texts = container.xpath(
+                './/text()[not(ancestor::script) and not(ancestor::style)]'
+            ).getall()
+
         if not texts:
             return None
 
         raw_text = " ".join(texts)
         clean_text = re.sub(r'\s+', ' ', raw_text).strip()
+        clean_text = self._strip_navigation_junk(clean_text)
 
         if not clean_text:
             return None
 
-        # Обрезаем до лимита
-        return clean_text[:max_length]
+        return clean_text[:self.MAX_TEXT_SNIPPET_LENGTH]
+
+    @staticmethod
+    def _strip_navigation_junk(text):
+        nav_phrases = [
+            r'^(Перейти к содержанию|Jump to content|Skip to content|Skip to main content)\s*',
+            r'^(Главное меню|Main menu|Navigation|Навигация)\s*',
+        ]
+        for pattern in nav_phrases:
+            text = re.sub(pattern, '', text, flags=re.IGNORECASE).strip()
+        return text
 
     def parse(self, response):
         if self.pages_crawled >= self.max_pages:
@@ -78,13 +143,18 @@ class WikiLinkGraphSpider(scrapy.Spider):
         current_depth = response.meta.get("depth", 0)
         current_url = self._normalize_url(response.url)
 
+        should_extract_text = (
+            self.full_depth
+            or current_depth <= self.limit_for_depth_extraction
+        )
+
         text_snippet = None
-        if current_depth <= 5:
-            text_snippet = self._extract_text_snippet(response, max_length=100)
+        if should_extract_text:
+            text_snippet = self._extract_text_snippet(response)
 
         yield NodeItem(
-            url=current_url, 
-            site=urlparse(current_url).netloc, 
+            url=current_url,
+            site=urlparse(current_url).netloc,
             text_snippet=text_snippet
         )
 
