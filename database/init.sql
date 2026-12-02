@@ -1,0 +1,11 @@
+CREATE TABLE IF NOT EXISTS nodes (
+    id SERIAL PRIMARY KEY,
+    url TEXT UNIQUE NOT NULL,
+    site TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS edges (
+    source_id INTEGER REFERENCES nodes(id) ON DELETE CASCADE,
+    target_id INTEGER REFERENCES nodes(id) ON DELETE CASCADE,
+    PRIMARY KEY (source_id, target_id)
+);
