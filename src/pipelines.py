@@ -35,20 +35,24 @@ class PostgresGraphPipeline:
         if self.conn:
             self.conn.close()
 
-    def _get_or_create_node(self, url, site=None, text_snippet=None):
-        if url in self.url_to_id:
+    def _get_or_create_node(self, url, site=None, title=None, text_snippet=None, last_modified=None):
+        # Кэш используем ТОЛЬКО когда у нас нет полезных данных для обновления
+        if url in self.url_to_id and title is None and text_snippet is None and last_modified is None:
             return self.url_to_id[url]
 
         if not site:
             site = urlparse(url).netloc
 
         self.cur.execute(
-            """INSERT INTO nodes (url, site, text_snippet) VALUES (%s, %s, %s)
-               ON CONFLICT (url) DO UPDATE SET 
-               site = EXCLUDED.site,
-               text_snippet = COALESCE(EXCLUDED.text_snippet, nodes.text_snippet)
+            """INSERT INTO nodes (url, site, title, text_snippet, last_modified)
+               VALUES (%s, %s, %s, %s, %s)
+               ON CONFLICT (url) DO UPDATE SET
+                   site = EXCLUDED.site,
+                   title = COALESCE(EXCLUDED.title, nodes.title),
+                   text_snippet = COALESCE(EXCLUDED.text_snippet, nodes.text_snippet),
+                   last_modified = COALESCE(EXCLUDED.last_modified, nodes.last_modified)
                RETURNING id""",
-            (url, site, text_snippet),
+            (url, site, title, text_snippet, last_modified),
         )
         node_id = self.cur.fetchone()[0]
         self.url_to_id[url] = node_id
@@ -56,15 +60,15 @@ class PostgresGraphPipeline:
 
     def process_item(self, item, spider):
         item_type = item.__class__.__name__
-        
         if item_type == "NodeItem":
             self._get_or_create_node(
-                item["url"], 
-                item.get("site"), 
-                item.get("text_snippet")
+                item["url"],
+                item.get("site"),
+                item.get("title"),
+                item.get("text_snippet"),
+                item.get("last_modified"),
             )
             self.items_since_commit += 1
-            
         elif item_type == "EdgeItem":
             source_id = self._get_or_create_node(item["source_url"])
             target_id = self._get_or_create_node(item["target_url"])

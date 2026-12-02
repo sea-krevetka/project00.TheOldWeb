@@ -1,12 +1,11 @@
 import scrapy
 import re
 from urllib.parse import urlparse, unquote
+from datetime import datetime
 from src.items import NodeItem, EdgeItem
-
 
 class WikiLinkGraphSpider(scrapy.Spider):
     name = "wiki_link_graph"
-
     MAX_TEXT_SNIPPET_LENGTH = 1000
 
     CONTENT_SELECTORS = [
@@ -44,8 +43,6 @@ class WikiLinkGraphSpider(scrapy.Spider):
         start_url=None,
         max_pages=100,
         max_depth=5,
-        limit_for_depth_extraction=5,
-        full_depth=False,
         *args, **kwargs
     ):
         super().__init__(*args, **kwargs)
@@ -59,23 +56,12 @@ class WikiLinkGraphSpider(scrapy.Spider):
         netloc = parsed_start.netloc.lower()
         if netloc.startswith('www.'):
             netloc = netloc[4:]
-
         self.allowed_domains = [netloc]
+
         self.max_pages = int(max_pages)
         self.max_depth = int(max_depth)
         self.pages_crawled = 0
         self.seen_urls = {clean_start_url}
-
-        self.limit_for_depth_extraction = int(limit_for_depth_extraction)
-        self.full_depth = self._parse_bool(full_depth, default=False)
-
-    @staticmethod
-    def _parse_bool(value, default=False):
-        if isinstance(value, bool):
-            return value
-        if value is None:
-            return default
-        return str(value).strip().lower() in ('true', '1', 'yes', 'y', 'on')
 
     def _normalize_url(self, url):
         if not url:
@@ -86,9 +72,100 @@ class WikiLinkGraphSpider(scrapy.Spider):
             url = url.rstrip('/')
         return url
 
+    def _extract_title(self, response):
+        """Извлекает заголовок страницы"""
+        # Пробуем разные селекторы в порядке приоритета
+        title = response.css('title::text').get()
+        if title:
+            return title.strip()
+        
+        title = response.css('h1::text').get()
+        if title:
+            return title.strip()
+        
+        # Для Wikipedia
+        title = response.css('#firstHeading::text').get()
+        if title:
+            return title.strip()
+        
+        # Для OpenGraph
+        title = response.css('meta[property="og:title"]::attr(content)').get()
+        if title:
+            return title.strip()
+        
+        return None
+
+    def _extract_last_modified(self, response):
+        last_modified_header = response.headers.get('Last-Modified')
+        if last_modified_header:
+            try:
+                dt = datetime.strptime(
+                    last_modified_header.decode('utf-8'),
+                    '%a, %d %b %Y %H:%M:%S %Z'
+                )
+                return dt.isoformat()
+            except (ValueError, AttributeError):
+                pass
+
+        meta_selectors = [
+            'meta[property="article:modified_time"]::attr(content)',
+            'meta[name="last-modified"]::attr(content)',
+            'meta[name="date"]::attr(content)',
+            'meta[name="DC.date.modified"]::attr(content)',
+            'meta[itemprop="dateModified"]::attr(content)',
+        ]
+        for selector in meta_selectors:
+            value = response.css(selector).get()
+            if value:
+                return self._parse_date_string(value)
+
+        schema_date = response.css('time[itemprop="dateModified"]::attr(datetime)').get()
+        if schema_date:
+            return self._parse_date_string(schema_date)
+
+        wiki_date = response.css('#footer-info-lastmodified::text').get()
+        if wiki_date:
+            match = re.search(r'(\d{1,2}\s+\w+\s+\d{4},?\s+\d{1,2}:\d{2})', wiki_date)
+            if match:
+                return self._parse_date_string(match.group(1))
+
+        text_patterns = [
+            r'(?:Last modified|Updated|Modified|Изменено|Обновлено)[:\s]+(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})',
+            r'(?:Last modified|Updated|Modified|Изменено|Обновлено)[:\s]+(\d{4}[./-]\d{1,2}[./-]\d{1,2})',
+        ]
+        body_text = response.css('body::text').getall()
+        full_text = ' '.join(body_text)
+        for pattern in text_patterns:
+            match = re.search(pattern, full_text, re.IGNORECASE)
+            if match:
+                return self._parse_date_string(match.group(1))
+
+        return None
+
+    def _parse_date_string(self, date_str):
+        formats = [
+            '%Y-%m-%dT%H:%M:%S%z',
+            '%Y-%m-%dT%H:%M:%SZ',
+            '%Y-%m-%dT%H:%M:%S',
+            '%Y-%m-%d %H:%M:%S',
+            '%Y-%m-%d',
+            '%d/%m/%Y',
+            '%m/%d/%Y',
+            '%d.%m.%Y',
+            '%d-%m-%Y',
+            '%d %B %Y, %H:%M',
+            '%d %B %Y',
+        ]
+        for fmt in formats:
+            try:
+                dt = datetime.strptime(date_str.strip(), fmt)
+                return dt.isoformat()
+            except ValueError:
+                continue
+        return date_str.strip()
+
     def _extract_text_snippet(self, response):
         container = None
-
         for selector in self.CONTENT_SELECTORS:
             nodes = response.css(selector)
             if nodes:
@@ -143,19 +220,17 @@ class WikiLinkGraphSpider(scrapy.Spider):
         current_depth = response.meta.get("depth", 0)
         current_url = self._normalize_url(response.url)
 
-        should_extract_text = (
-            self.full_depth
-            or current_depth <= self.limit_for_depth_extraction
-        )
-
-        text_snippet = None
-        if should_extract_text:
-            text_snippet = self._extract_text_snippet(response)
+        # ВСЕГДА извлекаем текст, дату и заголовок для каждой страницы
+        title = self._extract_title(response)
+        text_snippet = self._extract_text_snippet(response)
+        last_modified = self._extract_last_modified(response)
 
         yield NodeItem(
             url=current_url,
             site=urlparse(current_url).netloc,
-            text_snippet=text_snippet
+            title=title,
+            text_snippet=text_snippet,
+            last_modified=last_modified
         )
 
         for href in response.css("a::attr(href)").getall():
@@ -169,7 +244,6 @@ class WikiLinkGraphSpider(scrapy.Spider):
                 continue
 
             parsed = urlparse(absolute_url)
-
             if not self._is_valid_content_url(parsed):
                 continue
 
