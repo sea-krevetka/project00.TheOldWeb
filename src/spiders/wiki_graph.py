@@ -1,6 +1,6 @@
 import scrapy
 from urllib.parse import urlparse
-from wiki_parserBETA.items import NodeItem, EdgeItem
+from src.items import NodeItem, EdgeItem
 
 
 class WikiLinkGraphSpider(scrapy.Spider):
