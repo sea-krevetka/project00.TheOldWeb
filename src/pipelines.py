@@ -1,7 +1,6 @@
 import psycopg2
 from urllib.parse import urlparse
 
-
 class PostgresGraphPipeline:
     def __init__(self, db_params, batch_size=500):
         self.db_params = db_params
@@ -36,7 +35,7 @@ class PostgresGraphPipeline:
         if self.conn:
             self.conn.close()
 
-    def _get_or_create_node(self, url, site=None):
+    def _get_or_create_node(self, url, site=None, text_snippet=None):
         if url in self.url_to_id:
             return self.url_to_id[url]
 
@@ -44,10 +43,12 @@ class PostgresGraphPipeline:
             site = urlparse(url).netloc
 
         self.cur.execute(
-            """INSERT INTO nodes (url, site) VALUES (%s, %s)
-               ON CONFLICT (url) DO UPDATE SET url = EXCLUDED.url
+            """INSERT INTO nodes (url, site, text_snippet) VALUES (%s, %s, %s)
+               ON CONFLICT (url) DO UPDATE SET 
+               site = EXCLUDED.site,
+               text_snippet = COALESCE(EXCLUDED.text_snippet, nodes.text_snippet)
                RETURNING id""",
-            (url, site),
+            (url, site, text_snippet),
         )
         node_id = self.cur.fetchone()[0]
         self.url_to_id[url] = node_id
@@ -55,11 +56,15 @@ class PostgresGraphPipeline:
 
     def process_item(self, item, spider):
         item_type = item.__class__.__name__
-
+        
         if item_type == "NodeItem":
-            self._get_or_create_node(item["url"], item.get("site"))
+            self._get_or_create_node(
+                item["url"], 
+                item.get("site"), 
+                item.get("text_snippet")
+            )
             self.items_since_commit += 1
-
+            
         elif item_type == "EdgeItem":
             source_id = self._get_or_create_node(item["source_url"])
             target_id = self._get_or_create_node(item["target_url"])
