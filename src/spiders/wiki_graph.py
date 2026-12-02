@@ -1,15 +1,11 @@
 import scrapy
+import re
 from urllib.parse import urlparse, unquote
 from src.items import NodeItem, EdgeItem
 
 class WikiLinkGraphSpider(scrapy.Spider):
     name = "wiki_link_graph"
 
-    # ==========================================
-    # УНИВЕРСАЛЬНЫЕ ИСКЛЮЧЕНИЯ (НАСТРОЙКИ)
-    # ==========================================
-
-    # 1. Игнорируемые расширения (файлы, медиа, архивы, стили/скрипты)
     IGNORED_EXTENSIONS = (
         '.jpg', '.jpeg', '.png', '.gif', '.svg', '.webp', '.bmp', '.ico',
         '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx',
@@ -19,21 +15,14 @@ class WikiLinkGraphSpider(scrapy.Spider):
         '.css', '.js', '.xml', '.json', '.rss', '.atom', '.txt', '.md'
     )
 
-    # 2. Запрещенные подстроки в пути (навигация, CMS, форумы, вики, тех. страницы)
     FORBIDDEN_PATH_SUBSTRINGS = (
-        # Авторизация и профили
         '/login', '/logout', '/register', '/signup', '/signin',
         '/admin', '/wp-admin', '/wp-login', '/modcp', '/ucp', '/memberlist',
-        # Поиск и индексы
         '/search', '/find', '/query', '/feed', '/rss', '/sitemap', '/atom',
-        # Коммерция и тех.
         '/cart', '/checkout', '/basket', '/api/', '/rest/', '/graphql',
         '/print', '/printthread', '/pdf', '/track', '/analytics', '/pixel',
-        # Специфичные для Wiki (если вдруг попадется)
         '/special:', '/talk:', '/file:', '/template:', '/help:', '/wikipedia:',
-        # Политики и навигация (шапка/подвал)
         '/about', '/contact', '/privacy', '/terms', '/rules', '/faq',
-        # Языковые переключатели
         '/translate', '/lang/', '/i18n/' 
     )
 
@@ -42,12 +31,10 @@ class WikiLinkGraphSpider(scrapy.Spider):
         if not start_url:
             raise ValueError("start_url is required")
 
-        # Нормализация стартового URL
         clean_start_url = self._normalize_url(start_url)
         self.start_urls = [clean_start_url]
 
         parsed_start = urlparse(clean_start_url)
-        # Убираем www. для универсальности (старые сайты часто имеют и www, и без)
         netloc = parsed_start.netloc.lower()
         if netloc.startswith('www.'):
             netloc = netloc[4:]
@@ -59,22 +46,28 @@ class WikiLinkGraphSpider(scrapy.Spider):
         self.seen_urls = {clean_start_url}
 
     def _normalize_url(self, url):
-        """Декодирует URL, убирает якоря, лишние слеши и приводит к единому виду"""
         if not url:
             return ""
-        
-        # Убираем якоря (#section)
         url = url.split('#')[0]
-        
-        # Декодируем URL-кодированные символы (например, %20 -> пробел, %3F -> ?)
-        # Это спасет от дублей, когда одна ссылка закодирована, а другая нет
         url = unquote(url)
-        
-        # Убираем trailing slash в конце пути, чтобы избежать дублей (site.com/page/ == site.com/page)
         if url.endswith('/') and url.count('/') > 2: 
             url = url.rstrip('/')
-            
         return url
+
+    def _extract_text_snippet(self, response, max_length=100):
+        texts = response.xpath('//body//text()[not(ancestor::script) and not(ancestor::style)]').getall()
+        
+        if not texts:
+            return None
+
+        raw_text = " ".join(texts)
+        clean_text = re.sub(r'\s+', ' ', raw_text).strip()
+
+        if not clean_text:
+            return None
+
+        # Обрезаем до лимита
+        return clean_text[:max_length]
 
     def parse(self, response):
         if self.pages_crawled >= self.max_pages:
@@ -85,12 +78,17 @@ class WikiLinkGraphSpider(scrapy.Spider):
         current_depth = response.meta.get("depth", 0)
         current_url = self._normalize_url(response.url)
 
-        # Сохраняем текущую страницу как узел
-        yield NodeItem(url=current_url, site=urlparse(current_url).netloc)
+        text_snippet = None
+        if current_depth <= 5:
+            text_snippet = self._extract_text_snippet(response, max_length=100)
 
-        # Извлекаем все ссылки на странице
+        yield NodeItem(
+            url=current_url, 
+            site=urlparse(current_url).netloc, 
+            text_snippet=text_snippet
+        )
+
         for href in response.css("a::attr(href)").getall():
-            # Пропускаем явные мусорные и служебные протоколы
             if not href or href.lower().startswith(('javascript:', 'mailto:', 'tel:', 'ftp:', 'data:')):
                 continue
 
