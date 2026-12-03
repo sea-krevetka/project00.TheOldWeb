@@ -12,7 +12,7 @@
         canvas { flex: 1 1 auto; min-height: 0; width: 100%; display: block; cursor: grab; }
         canvas:active { cursor: grabbing; }
         #info-panel { position: absolute; bottom: 20px; left: 20px; background: rgba(30,30,30,0.98);
-                      border: 1px solid #444; padding: 14px 18px; border-radius: 10px; max-width: 520px;
+                      border: 1px solid #444; padding: 14px 18px; border-radius: 10px; max-width: 560px;
                       font-size: 14px; display: none; z-index: 20; pointer-events: auto;
                       box-shadow: 0 4px 20px rgba(0,0,0,0.5); }
         #info-panel.visible { display: block; }
@@ -21,24 +21,44 @@
         #info-panel .label { color: #888; font-size: 12px; margin-right: 6px; }
         #info-url { color: #64b5f6; word-break: break-all; cursor: pointer; text-decoration: none; }
         #info-url:hover { text-decoration: underline; color: #90caf9; }
-        #info-site, #info-comm { color: #e0e0e0; }
+        #info-site, #info-comm, #info-date { color: #e0e0e0; }
+        #info-snippet {
+            color: #c0c0c0;
+            font-size: 12px;
+            line-height: 1.4;
+            white-space: pre-wrap;
+            word-break: break-word;
+            max-height: 120px;
+            overflow-y: auto;
+            background: #1a1a1a;
+            padding: 6px 8px;
+            border-radius: 4px;
+            border: 1px solid #333;
+            display: block;
+            margin-top: 4px;
+        }
         #info-panel .copy-hint { color: #666; font-size: 11px; margin-left: 8px; }
         button, select { background: #2c2c2c; color: white; border: 1px solid #555; padding: 6px 12px;
                          border-radius: 4px; cursor: pointer; font-size: 13px; }
         button:hover:not(:disabled) { background: #3c3c3c; }
         button:disabled { opacity: 0.5; cursor: not-allowed; }
-        select:focus { outline: none; border-color: #64b5f6; } 
+        select:focus { outline: none; border-color: #64b5f6; }
         #searchInput { background: #2c2c2c; color: white; border: 1px solid #555; padding: 6px 10px;
                        border-radius: 4px; width: 200px; font-size: 13px; }
         #searchInput:focus { outline: none; border-color: #64b5f6; }
         #searchCount { color: #ffd54f; font-size: 13px; min-width: 70px; }
         .lbl { color: #aaa; font-size: 12px; }
+        .search-mode { display: flex; gap: 4px; }
+        .search-mode button { padding: 4px 8px; font-size: 11px; }
+        .search-mode button.active { background: #64b5f6; border-color: #64b5f6; }
+        .age-legend { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #888; }
+        .age-gradient { width: 60px; height: 8px; background: linear-gradient(to right, #ffe119, #3cb44b); border-radius: 4px; }
     </style>
 </head>
 <body>
 
 <div id="toolbar">
-    <strong>TheOldWeb Graph</strong>
+    <strong>Project: The Old Web</strong>
     <label class="lbl">Кластеры:</label>
     <select id="methodSelect" onchange="onMethodChange()">
         <option value="louvain">Louvain (модульность)</option>
@@ -49,9 +69,21 @@
     </select>
     <button id="reloadBtn" onclick="loadGraphInChunks()">Перезагрузить граф</button>
     <button id="fitBtn" onclick="fitToView(); draw();">Вписать в экран</button>
+    
+    <div class="search-mode">
+        <button id="searchModeName" class="active" onclick="setSearchMode('name')">По названию</button>
+        <button id="searchModeContent" onclick="setSearchMode('content')">По содержимому</button>
+    </div>
     <input type="text" id="searchInput" placeholder="Поиск (Enter / Esc)" autocomplete="off">
     <span id="searchCount"></span>
     <button id="clearSearchBtn" onclick="clearSearch()" style="display:none;">✕</button>
+    
+    <div class="age-legend" id="ageLegend" style="display:none;">
+        <span>Старые</span>
+        <div class="age-gradient"></div>
+        <span>Молодые</span>
+    </div>
+    
     <span id="stats" style="color: #aaa; font-size: 13px;">Инициализация...</span>
     <span style="margin-left: auto; color: #777; font-size: 12px;">Нажатие: закрепить | ЛКМ+тащить: карта | Колесо: зум</span>
 </div>
@@ -61,7 +93,12 @@
 <div id="info-panel">
     <div class="row"><span class="label" id="info-type-label">Сайт:</span><span id="info-site"></span></div>
     <div class="row"><span class="label">Кластер:</span><span id="info-comm"></span></div>
+    <div class="row"><span class="label">Изменён:</span><span id="info-date"></span></div>
     <div class="row"><span class="label">URL:</span><a id="info-url" href="#" target="_blank" rel="noopener"></a><span class="copy-hint"></span></div>
+    <div class="row" id="info-snippet-row" style="display:none;">
+        <span class="label">Текст:</span>
+        <span id="info-snippet"></span>
+    </div>
 </div>
 
 <script>
@@ -74,6 +111,7 @@ const searchInput = document.getElementById('searchInput');
 const searchCountEl = document.getElementById('searchCount');
 const clearSearchBtn = document.getElementById('clearSearchBtn');
 const methodSelect = document.getElementById('methodSelect');
+const ageLegend = document.getElementById('ageLegend');
 
 let dpr = window.devicePixelRatio || 1;
 let nodes = new Map();
@@ -89,6 +127,7 @@ let nodeList = [];
 
 let searchResults = [];
 let searchIndex = -1;
+let searchMode = 'name'; // 'name' или 'content'
 
 let selectedNode = null;
 let selectedEdge = null;
@@ -106,6 +145,14 @@ function buildEdgeIndex() {
         edgesByNode.get(e.source).push(i);
         edgesByNode.get(e.target).push(i);
     }
+}
+
+function setSearchMode(mode) {
+    searchMode = mode;
+    document.getElementById('searchModeName').classList.toggle('active', mode === 'name');
+    document.getElementById('searchModeContent').classList.toggle('active', mode === 'content');
+    searchInput.placeholder = mode === 'name' ? 'Поиск по названию (Enter / Esc)' : 'Поиск по содержимому (Enter / Esc)';
+    if (searchInput.value) performSearch(searchInput.value);
 }
 
 function resize() {
@@ -180,22 +227,53 @@ function onMethodChange() { loadGraphInChunks(); }
 function performSearch(query) {
     const q = query.toLowerCase().trim();
     searchResults = []; searchIndex = -1;
-    if (!q) { searchCountEl.innerText = ''; clearSearchBtn.style.display = 'none'; draw(); return; }
+    if (!q) { 
+        searchCountEl.innerText = ''; 
+        clearSearchBtn.style.display = 'none'; 
+        ageLegend.style.display = 'none';
+        draw(); 
+        return; 
+    }
     clearSearchBtn.style.display = 'inline-block';
+    
     for (let i = 0; i < nodeList.length; i++) {
         const n = nodeList[i];
-        const hay = [n.label || '', n.full_url || '', n.id || '', n.site || ''].join(' ').toLowerCase();
-        if (hay.includes(q)) searchResults.push(i);
+        let match = false;
+        
+        if (searchMode === 'name') {
+            // Обычный поиск: по названию, URL, сайту
+            const hay = [n.label || '', n.full_url || '', n.id || '', n.site || ''].join(' ').toLowerCase();
+            match = hay.includes(q);
+        } else {
+            // Поиск по содержимому: ищем в text_snippet
+            if (n.text_snippet) {
+                match = n.text_snippet.toLowerCase().includes(q);
+            }
+        }
+        
+        if (match) searchResults.push(i);
     }
+    
     if (searchResults.length) {
         searchIndex = 0;
         searchCountEl.innerText = `${searchIndex + 1} / ${searchResults.length}`;
         const first = nodeList[searchResults[0]];
         centerOn(first.x, first.y, 1.2);
-    } else searchCountEl.innerText = 'не найдено';
+        
+        // Показываем легенду возраста при поиске по содержимому
+        ageLegend.style.display = searchMode === 'content' ? 'flex' : 'none';
+    } else {
+        searchCountEl.innerText = 'не найдено';
+        ageLegend.style.display = 'none';
+    }
     draw();
 }
-function clearSearch() { searchInput.value = ''; performSearch(''); }
+
+function clearSearch() { 
+    searchInput.value = ''; 
+    performSearch(''); 
+}
+
 function navigateSearch(dir) {
     if (!searchResults.length) return;
     searchIndex = (searchIndex + dir + searchResults.length) % searchResults.length;
@@ -204,8 +282,12 @@ function navigateSearch(dir) {
     centerOn(node.x, node.y, Math.max(transform.scale, 1.2));
     draw();
 }
+
 let searchTimer = null;
-searchInput.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => performSearch(searchInput.value), 250); });
+searchInput.addEventListener('input', () => { 
+    clearTimeout(searchTimer); 
+    searchTimer = setTimeout(() => performSearch(searchInput.value), 250); 
+});
 searchInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); navigateSearch(e.shiftKey ? -1 : 1); }
     else if (e.key === 'Escape') { clearSearch(); searchInput.blur(); }
@@ -222,28 +304,47 @@ function distToSegment(px, py, x1, y1, x2, y2) {
 }
 
 function showInfoPanel(node, edge) {
+    const snippetRow = document.getElementById('info-snippet-row');
+    const snippetEl = document.getElementById('info-snippet');
+
     if (!node && !edge) {
         infoPanel.classList.remove('visible');
         return;
     }
     infoPanel.classList.add('visible');
-    
+
     if (node) {
         document.getElementById('info-type-label').innerText = 'Сайт:';
         document.getElementById('info-site').innerText = node.site || 'Неизвестно';
         document.getElementById('info-comm').innerText = node.community < 0 ? 'вне кластера' : `#${node.community}`;
+        document.getElementById('info-date').innerText = node.last_modified || 'неизвестно';
         const urlEl = document.getElementById('info-url');
         urlEl.innerText = node.full_url || node.id;
         urlEl.href = node.full_url || '#';
+
+        if (node.text_snippet) {
+            snippetEl.textContent = node.text_snippet;
+            snippetRow.style.display = 'block';
+        } else {
+            snippetRow.style.display = 'none';
+        }
     } else if (edge) {
         const src = nodes.get(edge.source);
         const tgt = nodes.get(edge.target);
         document.getElementById('info-type-label').innerText = 'Связь:';
         document.getElementById('info-site').innerText = `${src?.label || edge.source} → ${tgt?.label || edge.target}`;
         document.getElementById('info-comm').innerText = `Кластер ${src?.community ?? '?'} → ${tgt?.community ?? '?'}`;
+        document.getElementById('info-date').innerText = src?.last_modified || 'неизвестно';
         const urlEl = document.getElementById('info-url');
         urlEl.innerText = src?.full_url || edge.source;
         urlEl.href = src?.full_url || '#';
+
+        if (src && src.text_snippet) {
+            snippetEl.textContent = src.text_snippet;
+            snippetRow.style.display = 'block';
+        } else {
+            snippetRow.style.display = 'none';
+        }
     }
 }
 
@@ -404,7 +505,7 @@ function draw() {
         highlightedNodes.add(edges[hoveredEdge].source);
         highlightedNodes.add(edges[hoveredEdge].target);
     }
-    
+
     const highlightedEdges = new Set();
     if (selectedNode) {
         for (const idx of (edgesByNode.get(selectedNode.id) || [])) highlightedEdges.add(idx);
@@ -446,9 +547,17 @@ function draw() {
         const isSelected = selectedNode && selectedNode.id === node.id;
         const isEdgeEndpoint = selectedEdge !== null && (edges[selectedEdge].source === node.id || edges[selectedEdge].target === node.id);
 
+        // Определяем цвет узла
+        let nodeColor = node.color || '#888888';
+        
+        // При поиске по содержимому: используем цвет по возрасту для найденных
+        if (hasSearch && searchMode === 'content' && isMatch && node.age_color) {
+            nodeColor = node.age_color;
+        }
+
         if (hasSearch && !isMatch && !isHL) {
             ctx.globalAlpha = 0.1;
-            ctx.fillStyle = node.color || '#888888';
+            ctx.fillStyle = nodeColor;
             ctx.beginPath();
             ctx.arc(node.x, node.y, nodeRadius, 0, Math.PI*2);
             ctx.fill();
@@ -456,7 +565,7 @@ function draw() {
         }
 
         ctx.globalAlpha = 1.0;
-        ctx.fillStyle = node.color || '#888888';
+        ctx.fillStyle = nodeColor;
         ctx.beginPath();
         ctx.arc(node.x, node.y, nodeRadius, 0, Math.PI*2);
         ctx.fill();
@@ -585,16 +694,16 @@ canvas.addEventListener('mouseleave', () => {
 canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
     cameraTouched = true;
-    
+
     const zoomFactor = e.deltaY < 0 ? 1.15 : 0.85;
     const rect = canvas.getBoundingClientRect();
     const mouseX = e.clientX - rect.left;
     const mouseY = e.clientY - rect.top;
-    
+
     transform.x = mouseX - (mouseX - transform.x) * zoomFactor;
     transform.y = mouseY - (mouseY - transform.y) * zoomFactor;
     transform.scale *= zoomFactor;
-    
+
     draw();
 }, { passive: false });
 
