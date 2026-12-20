@@ -8,7 +8,8 @@
                background-color: #121212; color: #ffffff; display: flex; flex-direction: column;
                height: 100vh; overflow: hidden; }
         #toolbar { padding: 12px 20px; background-color: #1e1e1e; border-bottom: 1px solid #333;
-                   display: flex; align-items: center; gap: 12px; flex-shrink: 0; z-index: 10; flex-wrap: wrap; }
+                   display: flex; align-items: center; gap: 12px; flex-shrink: 0;
+                   z-index: 30; flex-wrap: wrap; position: relative; }
         canvas { flex: 1 1 auto; min-height: 0; width: 100%; display: block; cursor: grab; }
         canvas:active { cursor: grabbing; }
         #info-panel { position: absolute; bottom: 20px; left: 20px; background: rgba(30,30,30,0.98);
@@ -23,36 +24,112 @@
         #info-url:hover { text-decoration: underline; color: #90caf9; }
         #info-site, #info-comm, #info-date { color: #e0e0e0; }
         #info-snippet {
-            color: #c0c0c0;
-            font-size: 12px;
-            line-height: 1.4;
-            white-space: pre-wrap;
-            word-break: break-word;
-            max-height: 120px;
-            overflow-y: auto;
-            background: #1a1a1a;
-            padding: 6px 8px;
-            border-radius: 4px;
-            border: 1px solid #333;
-            display: block;
-            margin-top: 4px;
+            color: #c0c0c0; font-size: 12px; line-height: 1.4; white-space: pre-wrap;
+            word-break: break-word; max-height: 120px; overflow-y: auto;
+            background: #1a1a1a; padding: 6px 8px; border-radius: 4px;
+            border: 1px solid #333; display: block; margin-top: 4px;
         }
-        #info-panel .copy-hint { color: #666; font-size: 11px; margin-left: 8px; }
+        #info-keywords {
+            color: #c0c0c0; font-size: 12px; line-height: 1.6;
+            word-break: break-word; max-height: 120px; overflow-y: auto;
+            background: #1a1a1a; padding: 6px 8px; border-radius: 4px;
+            border: 1px solid #333; display: block; margin-top: 4px;
+        }
+        #info-keywords .kw { display: inline-block; margin: 0 10px 2px 0; white-space: nowrap; }
+        #info-keywords .kw .w { color: #e0e0e0; font-weight: 600; }
+        #info-keywords .kw .f { color: #888; }
         button, select { background: #2c2c2c; color: white; border: 1px solid #555; padding: 6px 12px;
                          border-radius: 4px; cursor: pointer; font-size: 13px; }
         button:hover:not(:disabled) { background: #3c3c3c; }
         button:disabled { opacity: 0.5; cursor: not-allowed; }
         select:focus { outline: none; border-color: #64b5f6; }
-        #searchInput { background: #2c2c2c; color: white; border: 1px solid #555; padding: 6px 10px;
-                       border-radius: 4px; width: 200px; font-size: 13px; }
-        #searchInput:focus { outline: none; border-color: #64b5f6; }
-        #searchCount { color: #ffd54f; font-size: 13px; min-width: 70px; }
+        input[type=text], input[type=date], input[type=number] { 
+            background: #2c2c2c; color: white; border: 1px solid #555; padding: 6px 10px;
+            border-radius: 4px; font-size: 13px;
+        }
+        input:focus { outline: none; border-color: #555; }
         .lbl { color: #aaa; font-size: 12px; }
-        .search-mode { display: flex; gap: 4px; }
-        .search-mode button { padding: 4px 8px; font-size: 11px; }
-        .search-mode button.active { background: #64b5f6; border-color: #64b5f6; }
         .age-legend { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #888; }
         .age-gradient { width: 60px; height: 8px; background: linear-gradient(to right, #ffe119, #3cb44b); border-radius: 4px; }
+
+        /* Поле поиска в тулбаре */
+        .search-wrap {
+            margin-left: auto;
+            display: flex;
+            align-items: center;
+            position: relative;
+        }
+        #searchQuery {
+            width: 300px;
+            background: #2c2c2c;
+            border: 1px solid #555;
+            border-radius: 4px;
+            color: white;
+            padding: 6px 40px 6px 12px;
+            font-size: 13px;
+        }
+        #searchQuery::placeholder { color: #777; }
+        #searchQuery:focus { outline: none; border-color: #555; background: #2c2c2c; }
+        .search-hint {
+            position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+            color: #555; font-size: 10px; pointer-events: none; user-select: none;
+        }
+
+        /* Панель опций: левый край = левый край поля, правый край = правый край экрана */
+        #search-options {
+            position: absolute;
+            top: calc(100% + 1px);
+            left: 0;
+            right: 0;
+            width: auto;
+            background: #1e1e1e;
+            border: 1px solid #333;
+            border-radius: 0;
+            padding: 14px;
+            z-index: 30;
+            display: none;
+        }
+        #search-options.open { display: block; }
+        #search-options .opt-title { color: #888; font-size: 11px; text-transform: uppercase;
+                                     letter-spacing: 0.5px; margin-bottom: 10px; }
+        #search-options .field { margin-bottom: 10px; }
+        #search-options .field label { display: block; color: #aaa; font-size: 11px; margin-bottom: 4px; }
+        #search-options .field input { width: 100%; box-sizing: border-box; }
+        #search-options .row2 { display: flex; gap: 8px; }
+        #search-options .row2 .field { flex: 1; }
+        #search-options .actions { display: flex; gap: 8px; margin-top: 12px; }
+        #search-options .actions button { flex: 1; }
+        #search-options .enter-hint { color: #666; font-size: 10px; margin-top: 8px; text-align: center; }
+
+        /* Результаты поиска */
+        #search-results {
+            position: absolute; top: 70px; left: 20px; background: rgba(30,30,30,0.98);
+            border: 1px solid #444; padding: 14px; border-radius: 10px; max-width: 400px;
+            max-height: 60vh; overflow-y: auto; z-index: 20; display: none;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+        }
+        #search-results.visible { display: block; }
+        #search-results h3 { margin: 0 0 10px 0; color: #e0e0e0; font-size: 13px; font-weight: 600; }
+        .result-item {
+            padding: 8px; margin-bottom: 6px; background: #1a1a1a; border-radius: 6px;
+            cursor: pointer; border: 1px solid #333;
+        }
+        .result-item:hover { border-color: #64b5f6; }
+        .result-item.main { border-color: #ffd54f; background: #2a2510; }
+        .result-item .title { color: #e0e0e0; font-size: 13px; font-weight: bold; }
+        .result-item .meta { color: #888; font-size: 11px; margin-top: 4px; }
+        .result-item .score { color: #64b5f6; font-size: 11px; float: right; }
+
+        input[type=range] {
+            -webkit-appearance: none; background: transparent; width: 100%;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none; height: 14px; width: 14px; border-radius: 50%;
+            background: #666666; cursor: pointer; margin-top: -5px;
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%; height: 4px; cursor: pointer; background: #333333; border-radius: 2px;
+        }
     </style>
 </head>
 <body>
@@ -69,35 +146,82 @@
     </select>
     <button id="reloadBtn" onclick="loadGraphInChunks()">Перезагрузить граф</button>
     <button id="fitBtn" onclick="fitToView(); draw();">Вписать в экран</button>
-    
-    <div class="search-mode">
-        <button id="searchModeName" class="active" onclick="setSearchMode('name')">По названию</button>
-        <button id="searchModeContent" onclick="setSearchMode('content')">По содержимому</button>
-    </div>
-    <input type="text" id="searchInput" placeholder="Поиск (Enter / Esc)" autocomplete="off">
-    <span id="searchCount"></span>
-    <button id="clearSearchBtn" onclick="clearSearch()" style="display:none;">✕</button>
-    
+    <button id="clearSearchBtn" onclick="clearSearch()" style="display:none;">✕ Очистить поиск</button>
+
     <div class="age-legend" id="ageLegend" style="display:none;">
         <span>Старые</span>
         <div class="age-gradient"></div>
         <span>Молодые</span>
     </div>
-    
+
     <span id="stats" style="color: #aaa; font-size: 13px;">Инициализация...</span>
-    <span style="margin-left: auto; color: #777; font-size: 12px;">Нажатие: закрепить | ЛКМ+тащить: карта | Колесо: зум</span>
+
+    <div class="search-wrap" id="searchWrap">
+        <input type="text" id="searchQuery" placeholder="Поиск" autocomplete="off">
+        <span class="search-hint">Enter</span>
+    </div>
+
+    <div id="search-options">
+        <div class="opt-title">Параметры гибридного поиска</div>
+        <div class="row2">
+            <div class="field">
+                <label>Вес ссылок: <span id="lwVal">1.0</span></label>
+                <input type="range" id="linkWeight" min="0" max="5" step="0.5" value="1.0">
+            </div>
+            <div class="field">
+                <label>Вес возраста: <span id="awVal">0.5</span></label>
+                <input type="range" id="ageWeight" min="0" max="3" step="0.1" value="0.5">
+            </div>
+        </div>
+        <div class="field">
+            <label>Приоритетные домены (через запятую)</label>
+            <input type="text" id="priorityDomains" placeholder="wikipedia.org, github.com">
+        </div>
+        <div class="field">
+            <label>Запрещённые домены (через запятую)</label>
+            <input type="text" id="bannedDomains" placeholder="hellp.com, traveller!.net">
+        </div>
+        <div class="row2">
+            <div class="field">
+                <label>Дата от</label>
+                <input type="date" id="dateFrom">
+            </div>
+            <div class="field">
+                <label>Дата до</label>
+                <input type="date" id="dateTo">
+            </div>
+        </div>
+        <div class="field">
+            <label>Запрещённые слова (через запятую)</label>
+            <input type="text" id="negativeKeywords" placeholder="фильм, 2017">
+        </div>
+        <div class="actions">
+            <button onclick="performSearch()">Искать</button>
+            <button onclick="resetSearchOptions()">Сбросить</button>
+        </div>
+        <div class="enter-hint">I'm thinking Miku Miku oo ee uu</div>
+    </div>
 </div>
 
 <canvas id="graphCanvas"></canvas>
+
+<div id="search-results">
+    <h3>Результаты поиска</h3>
+    <div id="results-list"></div>
+</div>
 
 <div id="info-panel">
     <div class="row"><span class="label" id="info-type-label">Сайт:</span><span id="info-site"></span></div>
     <div class="row"><span class="label">Кластер:</span><span id="info-comm"></span></div>
     <div class="row"><span class="label">Изменён:</span><span id="info-date"></span></div>
-    <div class="row"><span class="label">URL:</span><a id="info-url" href="#" target="_blank" rel="noopener"></a><span class="copy-hint"></span></div>
+    <div class="row"><span class="label">URL:</span><a id="info-url" href="#" target="_blank" rel="noopener"></a></div>
     <div class="row" id="info-snippet-row" style="display:none;">
         <span class="label">Текст:</span>
         <span id="info-snippet"></span>
+    </div>
+    <div class="row" id="info-keywords-row" style="display:none;">
+        <span class="label">Ключевые слова:</span>
+        <span id="info-keywords"></span>
     </div>
 </div>
 
@@ -107,11 +231,19 @@ const ctx = canvas.getContext('2d');
 const infoPanel = document.getElementById('info-panel');
 const reloadBtn = document.getElementById('reloadBtn');
 const statsEl = document.getElementById('stats');
-const searchInput = document.getElementById('searchInput');
-const searchCountEl = document.getElementById('searchCount');
-const clearSearchBtn = document.getElementById('clearSearchBtn');
 const methodSelect = document.getElementById('methodSelect');
 const ageLegend = document.getElementById('ageLegend');
+const clearSearchBtn = document.getElementById('clearSearchBtn');
+const searchWrap = document.getElementById('searchWrap');
+const searchQuery = document.getElementById('searchQuery');
+const searchOptions = document.getElementById('search-options');
+const searchResultsPanel = document.getElementById('search-results');
+const resultsList = document.getElementById('results-list');
+
+const linkWeightSlider = document.getElementById('linkWeight');
+const ageWeightSlider = document.getElementById('ageWeight');
+linkWeightSlider.addEventListener('input', () => document.getElementById('lwVal').innerText = linkWeightSlider.value);
+ageWeightSlider.addEventListener('input', () => document.getElementById('awVal').innerText = ageWeightSlider.value);
 
 let dpr = window.devicePixelRatio || 1;
 let nodes = new Map();
@@ -125,16 +257,15 @@ let cameraTouched = false;
 let physicsWorker = null;
 let nodeList = [];
 
-let searchResults = [];
-let searchIndex = -1;
-let searchMode = 'name'; // 'name' или 'content'
-
 let selectedNode = null;
 let selectedEdge = null;
 let hoveredNode = null;
 let hoveredEdge = null;
-
 let edgesByNode = new Map();
+
+let searchState = null;
+let searchNodeIds = new Set();
+let searchPathEdgeKeys = new Set();
 
 function buildEdgeIndex() {
     edgesByNode.clear();
@@ -147,13 +278,38 @@ function buildEdgeIndex() {
     }
 }
 
-function setSearchMode(mode) {
-    searchMode = mode;
-    document.getElementById('searchModeName').classList.toggle('active', mode === 'name');
-    document.getElementById('searchModeContent').classList.toggle('active', mode === 'content');
-    searchInput.placeholder = mode === 'name' ? 'Поиск по названию (Enter / Esc)' : 'Поиск по содержимому (Enter / Esc)';
-    if (searchInput.value) performSearch(searchInput.value);
+function openSearchOptions() {
+    const toolbarRect = document.getElementById('toolbar').getBoundingClientRect();
+    const searchRect = searchQuery.getBoundingClientRect();
+    const leftOffset = searchRect.left - toolbarRect.left;
+    searchOptions.style.left = `${leftOffset}px`;
+    searchOptions.classList.add('open');
 }
+
+function closeSearchOptions() {
+    searchOptions.classList.remove('open');
+}
+
+function resetSearchOptions() {
+    linkWeightSlider.value = 1.0;  document.getElementById('lwVal').innerText = '1.0';
+    ageWeightSlider.value = 0.5;   document.getElementById('awVal').innerText = '0.5';
+    document.getElementById('priorityDomains').value = '';
+    document.getElementById('bannedDomains').value = '';
+    document.getElementById('dateFrom').value = '';
+    document.getElementById('dateTo').value = '';
+    document.getElementById('negativeKeywords').value = '';
+}
+
+searchQuery.addEventListener('focus', openSearchOptions);
+searchQuery.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); performSearch(); }
+    else if (e.key === 'Escape') { closeSearchOptions(); searchQuery.blur(); }
+});
+document.addEventListener('mousedown', (e) => {
+    if (!searchWrap.contains(e.target) && !searchOptions.contains(e.target)) {
+        closeSearchOptions();
+    }
+});
 
 function resize() {
     dpr = window.devicePixelRatio || 1;
@@ -224,94 +380,118 @@ function limitEdgesPerNode(rawEdges, maxEdgesPerNode) {
 
 function onMethodChange() { loadGraphInChunks(); }
 
-function performSearch(query) {
-    const q = query.toLowerCase().trim();
-    searchResults = []; searchIndex = -1;
-    if (!q) { 
-        searchCountEl.innerText = ''; 
-        clearSearchBtn.style.display = 'none'; 
-        ageLegend.style.display = 'none';
-        draw(); 
-        return; 
-    }
-    clearSearchBtn.style.display = 'inline-block';
-    
-    for (let i = 0; i < nodeList.length; i++) {
-        const n = nodeList[i];
-        let match = false;
-        
-        if (searchMode === 'name') {
-            // Обычный поиск: по названию, URL, сайту
-            const hay = [n.label || '', n.full_url || '', n.id || '', n.site || ''].join(' ').toLowerCase();
-            match = hay.includes(q);
-        } else {
-            // Поиск по содержимому: ищем в text_snippet
-            if (n.text_snippet) {
-                match = n.text_snippet.toLowerCase().includes(q);
-            }
+async function performSearch() {
+    const query = searchQuery.value.trim();
+    if (!query) { searchQuery.focus(); return; }
+
+    statsEl.innerText = 'Поиск...';
+    closeSearchOptions();
+    searchResultsPanel.classList.add('visible');
+    resultsList.innerHTML = '<div style="color:#888;">Загрузка...</div>';
+
+    const params = new URLSearchParams({
+        q: query,
+        link_weight: linkWeightSlider.value,
+        age_weight: ageWeightSlider.value,
+        priority_domains: document.getElementById('priorityDomains').value,
+        banned_domains: document.getElementById('bannedDomains').value,
+        date_from: document.getElementById('dateFrom').value,
+        date_to: document.getElementById('dateTo').value,
+        negative_keywords: document.getElementById('negativeKeywords').value,
+        limit: 30,
+    });
+
+    try {
+        const response = await fetch(`/api/search?${params.toString()}`);
+        const data = await response.json();
+
+        if (data.error) {
+            resultsList.innerHTML = `<div style="color:#ff5252;">${data.error}</div>`;
+            statsEl.innerText = 'Ошибка поиска';
+            return;
         }
-        
-        if (match) searchResults.push(i);
+
+        searchState = data;
+        searchNodeIds = new Set(data.relevant_nodes.map(n => String(n.id)));
+
+        searchPathEdgeKeys = new Set();
+        (data.path_edges || []).forEach(e => {
+            searchPathEdgeKeys.add(`${e.source}-${e.target}`);
+            searchPathEdgeKeys.add(`${e.target}-${e.source}`);
+        });
+
+        resultsList.innerHTML = '';
+        data.relevant_nodes.forEach((node, idx) => {
+            const div = document.createElement('div');
+            div.className = 'result-item' + (idx === 0 ? ' main' : '');
+            div.innerHTML = `
+                <div class="title">${node.title || node.url}</div>
+                <div class="meta">${node.domain_name} · ${node.last_modified || 'нет даты'}</div>
+                <div class="score">score: ${node.final_score}</div>
+            `;
+            div.onclick = () => {
+                const n = nodes.get(String(node.id));
+                if (n) {
+                    centerOn(n.x, n.y, 2.0);
+                    selectedNode = n;
+                    showInfoPanel(n, null);
+                    draw();
+                }
+            };
+            resultsList.appendChild(div);
+        });
+
+        clearSearchBtn.style.display = 'inline-block';
+        statsEl.innerText = `Найдено: ${searchNodeIds.size} узлов, путей: ${(data.path_edges || []).length}`;
+        draw();
+
+    } catch (err) {
+        console.error(err);
+        resultsList.innerHTML = `<div style="color:#ff5252;">Ошибка: ${err.message}</div>`;
+        statsEl.innerText = 'Ошибка поиска';
     }
-    
-    if (searchResults.length) {
-        searchIndex = 0;
-        searchCountEl.innerText = `${searchIndex + 1} / ${searchResults.length}`;
-        const first = nodeList[searchResults[0]];
-        centerOn(first.x, first.y, 1.2);
-        
-        // Показываем легенду возраста при поиске по содержимому
-        ageLegend.style.display = searchMode === 'content' ? 'flex' : 'none';
-    } else {
-        searchCountEl.innerText = 'не найдено';
-        ageLegend.style.display = 'none';
-    }
+}
+
+function clearSearch() {
+    searchState = null;
+    searchNodeIds.clear();
+    searchPathEdgeKeys.clear();
+    searchQuery.value = '';
+    searchResultsPanel.classList.remove('visible');
+    clearSearchBtn.style.display = 'none';
     draw();
 }
 
-function clearSearch() { 
-    searchInput.value = ''; 
-    performSearch(''); 
-}
-
-function navigateSearch(dir) {
-    if (!searchResults.length) return;
-    searchIndex = (searchIndex + dir + searchResults.length) % searchResults.length;
-    searchCountEl.innerText = `${searchIndex + 1} / ${searchResults.length}`;
-    const node = nodeList[searchResults[searchIndex]];
-    centerOn(node.x, node.y, Math.max(transform.scale, 1.2));
-    draw();
-}
-
-let searchTimer = null;
-searchInput.addEventListener('input', () => { 
-    clearTimeout(searchTimer); 
-    searchTimer = setTimeout(() => performSearch(searchInput.value), 250); 
-});
-searchInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); navigateSearch(e.shiftKey ? -1 : 1); }
-    else if (e.key === 'Escape') { clearSearch(); searchInput.blur(); }
-});
-
-function distToSegment(px, py, x1, y1, x2, y2) {
-    const dx = x2 - x1, dy = y2 - y1;
-    const lenSq = dx*dx + dy*dy;
-    if (lenSq === 0) return Math.hypot(px - x1, py - y1);
-    let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
-    t = Math.max(0, Math.min(1, t));
-    const projX = x1 + t * dx, projY = y1 + t * dy;
-    return Math.hypot(px - projX, py - projY);
+function getClusterColor(idx) {
+    if (idx < 0) return "#888888";
+    const palette = ["#e6194b", "#3cb44b", "#ffe119", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6"];
+    return palette[idx % palette.length];
 }
 
 function showInfoPanel(node, edge) {
     const snippetRow = document.getElementById('info-snippet-row');
     const snippetEl = document.getElementById('info-snippet');
+    const kwRow = document.getElementById('info-keywords-row');
+    const kwEl = document.getElementById('info-keywords');
 
     if (!node && !edge) {
         infoPanel.classList.remove('visible');
         return;
     }
     infoPanel.classList.add('visible');
+
+    const renderKeywords = (kw) => {
+        if (kw && Object.keys(kw).length) {
+            const entries = Object.entries(kw).sort((a, b) => b[1] - a[1]);
+            kwEl.innerHTML = entries
+                .map(([w, c]) => `<span class="kw"><span class="w">${w}</span>: <span class="f">${c}</span></span>`)
+                .join('');
+            kwRow.style.display = 'block';
+        } else {
+            kwEl.innerHTML = '';
+            kwRow.style.display = 'none';
+        }
+    };
 
     if (node) {
         document.getElementById('info-type-label').innerText = 'Сайт:';
@@ -328,6 +508,8 @@ function showInfoPanel(node, edge) {
         } else {
             snippetRow.style.display = 'none';
         }
+
+        renderKeywords(node.keyword_frequencies);
     } else if (edge) {
         const src = nodes.get(edge.source);
         const tgt = nodes.get(edge.target);
@@ -345,6 +527,8 @@ function showInfoPanel(node, edge) {
         } else {
             snippetRow.style.display = 'none';
         }
+
+        renderKeywords(src && src.keyword_frequencies);
     }
 }
 
@@ -395,6 +579,32 @@ function run() {
     self.postMessage({type:'done'});
 }
 `;
+
+function startPhysics(nodeList, edgeIndices, anchors) {
+    if (physicsWorker) { physicsWorker.terminate(); physicsWorker = null; }
+    const blob = new Blob([workerCode], { type: 'application/javascript' });
+    physicsWorker = new Worker(URL.createObjectURL(blob));
+    physicsWorker.onmessage = function (e) {
+        const msg = e.data;
+        if (msg.type === 'positions') {
+            const p = msg.positions;
+            for (let i = 0; i < nodeList.length; i++) { nodeList[i].x = p[i*2]; nodeList[i].y = p[i*2+1]; }
+            statsEl.innerText = `Выравнивание: ${Math.round(msg.progress*100)}%`;
+            draw();
+        } else if (msg.type === 'done') {
+            if (!cameraTouched) fitToView();
+            draw();
+            statsEl.innerText = `Готово: ${nodeList.length} узлов`;
+            physicsWorker = null;
+        }
+    };
+    physicsWorker.onerror = function (e) { console.error(e); statsEl.innerText = 'Ошибка физики'; physicsWorker = null; };
+    physicsWorker.postMessage({
+        type: 'init', nodes: nodeList, edges: edgeIndices, anchors,
+        params: { totalSteps: 120, stepsPerMessage: 5, k: 120, theta: 0.6, repelCoef: 0.2,
+                  maxRepelForce: 4, anchorK: 0.12, worldGravity: 0.003, damping: 0.7, maxDispPerStep: 6 }
+    });
+}
 
 async function loadGraphInChunks() {
     if (isLoading) return;
@@ -453,31 +663,10 @@ async function loadGraphInChunks() {
 
         buildEdgeIndex();
 
-        statsEl.innerText = `Физика: ${nodeList.length} узлов, ${edgeIndices.length} связей, кластеров: ${groupIdxMap.size}`;
+        statsEl.innerText = `Физика: ${nodeList.length} узлов, ${edgeIndices.length} связей`;
         fitToView(); draw();
+        startPhysics(nodeList, edgeIndices, anchors);
 
-        const blob = new Blob([workerCode], { type: 'application/javascript' });
-        physicsWorker = new Worker(URL.createObjectURL(blob));
-        physicsWorker.onmessage = function (e) {
-            const msg = e.data;
-            if (msg.type === 'positions') {
-                const p = msg.positions;
-                for (let i = 0; i < nodeList.length; i++) { nodeList[i].x = p[i*2]; nodeList[i].y = p[i*2+1]; }
-                statsEl.innerText = `Выравнивание: ${Math.round(msg.progress*100)}% | кластеров: ${groupIdxMap.size}`;
-                draw();
-            } else if (msg.type === 'done') {
-                if (!cameraTouched) fitToView();
-                draw();
-                statsEl.innerText = `Готово: ${nodeList.length} узлов, ${edgeIndices.length} связей, кластеров: ${groupIdxMap.size}`;
-                physicsWorker = null;
-            }
-        };
-        physicsWorker.onerror = function (e) { console.error(e); statsEl.innerText = 'Ошибка физики'; physicsWorker = null; };
-        physicsWorker.postMessage({
-            type: 'init', nodes: nodeList, edges: edgeIndices, anchors,
-            params: { totalSteps: 120, stepsPerMessage: 5, k: 120, theta: 0.6, repelCoef: 0.2,
-                      maxRepelForce: 4, anchorK: 0.12, worldGravity: 0.003, damping: 0.7, maxDispPerStep: 6 }
-        });
     } catch (err) {
         console.error(err); statsEl.innerText = `Сбой: ${err.message}`;
     } finally { isLoading = false; reloadBtn.disabled = false; }
@@ -491,8 +680,7 @@ function draw() {
     ctx.translate(transform.x, transform.y);
     ctx.scale(transform.scale, transform.scale);
 
-    const hasSearch = searchResults.length > 0;
-    const searchSet = new Set(searchResults);
+    const isSearchMode = searchState !== null;
 
     const highlightedNodes = new Set();
     if (selectedNode) highlightedNodes.add(selectedNode.id);
@@ -523,16 +711,30 @@ function draw() {
         const src = nodes.get(edge.source), tgt = nodes.get(edge.target);
         if (!src || !tgt) continue;
 
-        if (hasSearch) {
-            const si = nodeList.indexOf(src), ti = nodeList.indexOf(tgt);
-            if (!searchSet.has(si) && !searchSet.has(ti)) continue;
-        }
-
         const isHL = highlightedEdges.has(i);
         const isSelected = i === selectedEdge;
-        ctx.strokeStyle = edge.color || '#888888';
-        ctx.lineWidth = (isSelected ? 2.5 : isHL ? 2.0 : 0.8) / transform.scale;
-        ctx.globalAlpha = isSelected || isHL ? 1.0 : (hasSearch ? 0.15 : 0.5);
+        const isPathEdge = isSearchMode && searchPathEdgeKeys.has(`${edge.source}-${edge.target}`);
+        const isRelevantEdge = isSearchMode && searchNodeIds.has(edge.source) && searchNodeIds.has(edge.target);
+
+        const strokeColor = edge.color || '#888888';
+        let alpha = 0.5, width = 0.8;
+
+        if (isSearchMode) {
+            if (isPathEdge) {
+                alpha = 0.4; width = 1.5;
+            } else if (isRelevantEdge) {
+                alpha = 1.0; width = 1.5;
+            } else {
+                alpha = 0.2; width = 0.3;
+            }
+        }
+        if (isHL || isSelected) {
+            alpha = 1.0; width = isSelected ? 2.5 : 2.0;
+        }
+
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = width / transform.scale;
+        ctx.globalAlpha = alpha;
         ctx.beginPath();
         ctx.moveTo(src.x, src.y);
         ctx.lineTo(tgt.x, tgt.y);
@@ -541,55 +743,39 @@ function draw() {
 
     for (let i = 0; i < nodeList.length; i++) {
         const node = nodeList[i];
-        const isMatch = searchSet.has(i);
-        const isCurrentSearch = i === searchResults[searchIndex];
         const isHL = highlightedNodes.has(node.id);
         const isSelected = selectedNode && selectedNode.id === node.id;
         const isEdgeEndpoint = selectedEdge !== null && (edges[selectedEdge].source === node.id || edges[selectedEdge].target === node.id);
+        const inSearch = isSearchMode && searchNodeIds.has(node.id);
 
-        // Определяем цвет узла
-        let nodeColor = node.color || '#888888';
-        
-        // При поиске по содержимому: используем цвет по возрасту для найденных
-        if (hasSearch && searchMode === 'content' && isMatch && node.age_color) {
-            nodeColor = node.age_color;
-        }
+        const nodeColor = node.color || '#888888';
+        const r = (isSearchMode && inSearch) ? nodeRadius * 1.8 : nodeRadius;
 
-        if (hasSearch && !isMatch && !isHL) {
-            ctx.globalAlpha = 0.1;
-            ctx.fillStyle = nodeColor;
-            ctx.beginPath();
-            ctx.arc(node.x, node.y, nodeRadius, 0, Math.PI*2);
-            ctx.fill();
-            continue;
-        }
-
-        ctx.globalAlpha = 1.0;
+        ctx.globalAlpha = (isSearchMode && !inSearch) ? 0.2 : 1.0;
         ctx.fillStyle = nodeColor;
         ctx.beginPath();
-        ctx.arc(node.x, node.y, nodeRadius, 0, Math.PI*2);
+        ctx.arc(node.x, node.y, r, 0, Math.PI*2);
         ctx.fill();
 
         let ringColor = null, ringWidth = 0;
         if (isSelected) { ringColor = '#ffd54f'; ringWidth = 2.5; }
         else if (isEdgeEndpoint) { ringColor = '#00e5ff'; ringWidth = 2.0; }
-        else if (isCurrentSearch) { ringColor = '#ff5252'; ringWidth = 2.0; }
-        else if (isHL && !isMatch) { ringColor = '#ffffff'; ringWidth = 1.5; }
-        else if (isMatch) { ringColor = '#ff5252'; ringWidth = 1.5; }
+        else if (isHL) { ringColor = '#ffffff'; ringWidth = 1.5; }
 
         if (ringColor) {
             ctx.strokeStyle = ringColor;
             ctx.lineWidth = ringWidth / transform.scale;
             ctx.beginPath();
-            ctx.arc(node.x, node.y, nodeRadius + 4/transform.scale, 0, Math.PI*2);
+            ctx.arc(node.x, node.y, r + 4/transform.scale, 0, Math.PI*2);
             ctx.stroke();
         }
 
-        if (transform.scale > 1.5 || isHL || isSelected || isEdgeEndpoint) {
+        const showLabel = transform.scale > 1.5 || isHL || isSelected || isEdgeEndpoint || (isSearchMode && inSearch);
+        if (showLabel) {
             ctx.fillStyle = '#e0e0e0';
-            ctx.globalAlpha = (hasSearch && isMatch) ? 1 : 0.9;
+            ctx.globalAlpha = 1.0;
             ctx.font = `${Math.max(9, 11 / transform.scale)}px sans-serif`;
-            ctx.fillText(node.label || '', node.x + nodeRadius + 2/transform.scale, node.y + 2/transform.scale);
+            ctx.fillText(node.label || '', node.x + r + 2/transform.scale, node.y + 2/transform.scale);
         }
     }
     ctx.restore();
@@ -622,6 +808,16 @@ function findEdgeAt(wx, wy) {
         if (distToSegment(wx, wy, src.x, src.y, tgt.x, tgt.y) <= hitRadius) return i;
     }
     return null;
+}
+
+function distToSegment(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1, dy = y2 - y1;
+    const lenSq = dx*dx + dy*dy;
+    if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+    let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+    t = Math.max(0, Math.min(1, t));
+    const projX = x1 + t * dx, projY = y1 + t * dy;
+    return Math.hypot(px - projX, py - projY);
 }
 
 canvas.addEventListener('mousedown', (e) => {

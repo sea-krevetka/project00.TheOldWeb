@@ -1,2 +1,4 @@
 src/settings.py
 database/docker-compose.yml
+**/__pycache__/
+src/__pycache__
